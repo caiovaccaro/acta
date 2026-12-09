@@ -46,3 +46,23 @@ export class LLMNetworkError extends LLMProviderError {
   }
 }
 
+export class LLMUsagePersistError extends LLMProviderError {
+  constructor(
+    message: string = 'LLM usage ledger persist failed; further paid requests blocked',
+    cause?: unknown,
+  ) {
+    super(message, cause, false);
+    this.name = 'LLMUsagePersistError';
+  }
+}
+
+export class LLMBudgetExceededError extends LLMProviderError {
+  constructor(
+    message: string = 'Monthly LLM budget reservation would exceed the application ceiling',
+    cause?: unknown,
+  ) {
+    super(message, cause, false);
+    this.name = 'LLMBudgetExceededError';
+  }
+}
+

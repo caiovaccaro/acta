@@ -52,8 +52,25 @@ export * from './repositories/articleStanceRepository';
 export * from './repositories/timelineRepository';
 export * from './repositories/pipelineRunRepository';
 export * from './repositories/pipelineLeaseRepository';
+export * from './repositories/llmUsageRepository';
+export * from './repositories/llmBudgetRepository';
+export * from './repositories/trendSignalRepository';
+export * from './repositories/moderationPolicyRepository';
+export * from './repositories/pipelineNotificationRepository';
 export * from './pipeline/stateMachine';
 export * from './pipeline/sanitizeError';
+export * from './pipeline/cursor';
+export * from './pipeline/deadline';
+export * from './pipeline/limits';
+export * from './pipeline/stageUnit';
+export * from './pipeline/sliceStages';
+export * from './pipeline/sliceConfig';
+export * from './pipeline/sliceDecision';
+export * from './pipeline/sliceAdapters';
+export * from './pipeline/runSlice';
+export * from './pipeline/operationalHealth';
+export * from './pipeline/shadowEvaluation';
+export * from './pipeline/soak';
 
 // Database connection utilities
 export async function connectDatabase() {
@@ -106,8 +123,17 @@ export * from './repositories/articleStanceRepository';
 export * from './repositories/timelineRepository';
 export * from './repositories/pipelineRunRepository';
 export * from './repositories/pipelineLeaseRepository';
+export * from './repositories/llmUsageRepository';
+export * from './repositories/llmBudgetRepository';
+export * from './repositories/trendSignalRepository';
+export * from './repositories/moderationPolicyRepository';
+export * from './repositories/pipelineNotificationRepository';
 export * from './pipeline/stateMachine';
 export * from './pipeline/sanitizeError';
+export * from './pipeline/cursor';
+export * from './pipeline/deadline';
+export * from './pipeline/limits';
+export * from './pipeline/stageUnit';
 
 // Re-export countArticles for convenience
 export { countArticles } from './repositories/articleRepository';

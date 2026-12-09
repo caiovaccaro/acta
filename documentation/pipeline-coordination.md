@@ -72,3 +72,185 @@ tables and audit records in place. Any destructive cleanup requires a separate
 reviewed migration.
 
 The models add negligible storage and query cost and no paid service calls.
+
+## Stable cursors and bounded units
+
+CAI-250 adds the cursor contract later stages persist on `PipelineStageRun.cursor`.
+Work is selected with a `(createdAt, id)` keyset, not a numeric offset. A unit
+cap is required. The cursor advances only after that unit commits. Deleted
+earlier rows do not skip later ids, and equal timestamps stay ordered by id.
+
+```sh
+npm run test:p1-06:unit
+npm run test:p1-06:integration
+npm run test:p1-06:e2e
+npm run test:p1-06:regression
+```
+
+The database tests reuse disposable PostgreSQL on host port 55435. Production
+unit caps remain mandatory; missing caps fail closed before any claim.
+
+## Slice runner
+
+CAI-249 adds `pipeline:run-slice`. The command validates flags and
+`DATABASE_URL`, acquires the singleton lease, loads or creates the active run,
+heartbeats after every checkpoint, and prints one JSON summary.
+
+```sh
+npm run pipeline:run-slice -- \
+  --max-runtime-minutes=285 \
+  --max-new-articles=40 \
+  --max-analysis-articles=40 \
+  --trigger=scheduled
+```
+
+Default adapters complete stages that have no eligible work. Tavily and email
+are out of scope and are recorded as skipped. Remaining backlog is a successful
+resumable outcome. Invalid configuration exits 1 before a lease is acquired.
+
+```sh
+npm run test:p1-07:unit
+npm run test:p1-07:integration
+npm run test:p1-07:e2e
+npm run test:p1-07:regression
+```
+
+## LLM usage ledger
+
+CAI-251 records every successful central OpenAI completion in `llm_usage`.
+Rows store model, operation, tokens, estimated USD cost, run, and stage.
+Prompts, completions, API keys, and article text are never stored. If ledger
+persistence fails, that provider instance blocks further paid requests.
+
+Slice summaries include `ledger.estimatedCostUsd` and `ledger.requestCount`
+summed from the run's rows. Budget rejection remains out of scope.
+
+```sh
+npm run test:p1-08:unit
+npm run test:p1-08:integration
+npm run test:p1-08:e2e
+npm run test:p1-08:regression
+```
+
+## Transactional monthly budget
+
+CAI-253 reserves conservative cost before each paid OpenAI call. Settled actual
+cost plus active reservations cannot exceed USD 30. Tests may lower
+`ACTA_LLM_MONTHLY_CEILING_USD`; values above 30 are clamped. CLI flags cannot
+raise the ceiling. Abandoned reservations stay conservative until the owner
+lease is stale.
+
+Paid stages pause when a reservation is rejected. Deterministic stages
+continue. The run reports `paused_budget`.
+
+```sh
+npm run test:p1-09:unit
+npm run test:p1-09:integration
+npm run test:p1-09:e2e
+npm run test:p1-09:regression
+```
+
+## Tavily basic search
+
+CAI-254 runs five basic news searches per UTC day (155 per month) and stores
+normalized `trend_signals`. Timeout, malformed, empty, missing-key, and quota
+responses degrade the trends stage without blocking RSS. Tavily content is not
+verdict evidence. Paid overage is disabled.
+
+```sh
+npm run test:p1-10:unit
+npm run test:p1-10:integration
+npm run test:p1-10:e2e
+npm run test:p1-10:regression
+```
+
+## Tavily work prioritization
+
+CAI-258 matches stored trend signals to approved topics, queued crawl requests,
+and extracted articles using exact URL, title/domain, and topic alias rules.
+Ambiguous and unmatched signals stay unlinked. Work is scored 40/30/15/15 and
+claimed 70% from the priority pool and 30% from the oldest-work pool. Unused
+capacity flows to the other pool. The effective cap is the lower of the
+configured cap and `floor(remainingUsd / 0.05)`. Slice summaries report both
+caps. Unmatched Tavily URLs are never inserted as evidence.
+
+```sh
+npm run test:p1-11:unit
+npm run test:p1-11:integration
+npm run test:p1-11:e2e
+npm run test:p1-11:regression
+```
+
+## Shadow moderation policy
+
+CAI-255 evaluates every Level 1 topic auto-approval condition in shadow mode.
+Decisions store the policy version, mode, and per-condition evidence. Safety
+tokens, missing evidence, near-duplicates, and budget failure stay pending.
+`AUTO_APPROVE_TOPICS=true` still cannot mutate `moderationStatus` in this change.
+The default finalize adapter writes proposals without sending email. Receipt
+delivery is a post-commit step in CAI-256.
+
+```sh
+npm run test:p1-12:unit
+npm run test:p1-12:integration
+npm run test:p1-12:e2e
+npm run test:p1-12:regression
+```
+
+## Operational and moderation email
+
+CAI-256 sends one owner receipt after every finished slice and a moderation
+digest when pending topics exist. Delivery uses Resend with
+`PIPELINE_EMAIL_FROM` / `PIPELINE_EMAIL_TO` secrets, never stored in the
+repository. Attempts are recorded on `pipeline_notifications` without
+destinations or bodies. A Resend timeout cannot change a committed run
+status.
+
+```sh
+npm run test:p1-13:unit
+npm run test:p1-13:integration
+npm run test:p1-13:e2e
+npm run test:p1-13:regression
+```
+
+## Production pipeline workflow
+
+CAI-257 adds `.github/workflows/production-pipeline.yml`. It runs every six
+hours and on `workflow_dispatch`, uses `contents: read`, a 330-minute timeout,
+concurrency group `acta-production-pipeline` with `cancel-in-progress: false`,
+and the standard `ubuntu-latest` runner. Overlap is also blocked by the
+`production-pipeline` database lease.
+
+Required secrets: `DATABASE_URL`, `OPENAI_API_KEY`, `TAVILY_API_KEY`,
+`RESEND_API_KEY`, `PIPELINE_EMAIL_TO`, `PIPELINE_EMAIL_FROM`,
+`ACTA_PUBLIC_URL`, `ACTA_ADMIN_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`,
+`ADMIN_SESSION_SECRET`. Native GitHub failure notification remains if email
+cannot send.
+
+```sh
+npm run test:p1-14:unit
+npm run test:p1-14:integration
+npm run test:p1-14:e2e
+npm run test:p1-14:regression
+```
+
+## Production soak and steady-state
+
+CAI-262 evaluates seven consecutive scheduled days. Unrecovered failures
+restart the soak. Freshness must be within 48 hours. Projected monthly run
+rate must stay below USD 50. `AUTO_APPROVE_TOPICS` stays false until that
+report is signed off in production.
+
+Steady-state slice caps: `--max-runtime-minutes=285`, `--max-new-articles=20`,
+`--max-analysis-articles=20`, application LLM ceiling USD 30.
+
+See `documentation/pipeline-soak.md`.
+
+```sh
+npm run test:p1-18:unit
+npm run test:p1-18:integration
+npm run test:p1-18:e2e
+npm run test:p1-18:regression
+```
+
+
