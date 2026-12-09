@@ -44,6 +44,45 @@ test('migration deployment fails closed without exact acknowledgement', () => {
   );
 });
 
+test('migration deployment fails closed when the direct URL or acknowledgement is absent', () => {
+  for (const environment of [
+    {},
+    { DIRECT_DATABASE_URL: `postgresql://user:${secret}@project.example.net/acta` },
+    { ALLOW_PRODUCTION_MIGRATION: 'CAI-245' },
+    {
+      DIRECT_DATABASE_URL: `postgresql://user:${secret}@project.example.net/acta`,
+      ALLOW_PRODUCTION_MIGRATION: '',
+    },
+  ]) {
+    assert.throws(
+      () => validateMigrationGate(environment),
+      (error) => {
+        assert.equal(error instanceof DatabaseContractError, true);
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return true;
+      },
+    );
+  }
+});
+
+test('reordered migration names still match and do not authorize a rewrite', () => {
+  assert.equal(validateIntegrityMetadata(
+    {
+      tables: ['_prisma_migrations', 'topics', 'questions'],
+      migrations: ['002_feature', '001_initial'],
+      counts: { topics: 2, questions: 3 },
+      representatives: { topic: true, question: true },
+    },
+    {
+      migrations: ['001_initial', '002_feature'],
+      bounds: {
+        topics: { min: 1, max: 10 },
+        questions: { min: 1, max: 10 },
+      },
+    },
+  ), true);
+});
+
 test('integrity metadata accepts exact schema, migration, bounds, and IDs', () => {
   assert.equal(validateIntegrityMetadata(
     {
@@ -78,6 +117,26 @@ for (const [name, metadata, expectedMessage] of [
     {
       tables: ['_prisma_migrations', 'topics', 'questions'],
       migrations: [],
+      counts: { topics: 1, questions: 1 },
+      representatives: { topic: true, question: true },
+    },
+    /migration state/,
+  ],
+  [
+    'missing migration name',
+    {
+      tables: ['_prisma_migrations', 'topics', 'questions'],
+      migrations: ['002_other'],
+      counts: { topics: 1, questions: 1 },
+      representatives: { topic: true, question: true },
+    },
+    /migration state/,
+  ],
+  [
+    'extra migration',
+    {
+      tables: ['_prisma_migrations', 'topics', 'questions'],
+      migrations: ['001_initial', '999_untracked'],
       counts: { topics: 1, questions: 1 },
       representatives: { topic: true, question: true },
     },

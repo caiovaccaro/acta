@@ -21,3 +21,12 @@ test('CI uses disposable restore verification and no production URLs', () => {
   assert.doesNotMatch(linuxCi, /DIRECT_DATABASE_URL:/);
   assert.doesNotMatch(linuxCi, /neon\.tech/);
 });
+
+test('recovery shells do not trace or print database URLs', async () => {
+  for (const name of ['restore-verify.sh', 'test-restore-integration.sh']) {
+    const script = await readFile(new URL(`../../database/${name}`, import.meta.url), 'utf8');
+    assert.match(script, /set \+x/);
+    assert.doesNotMatch(script, /echo[^\\n]*\$DIRECT_DATABASE_URL/);
+    assert.doesNotMatch(script, /set -x/);
+  }
+});
