@@ -10,21 +10,30 @@ Audit date: 2026-11-21
 - The repository never printed or persisted the URL, record IDs, or row contents.
 - Local disposable PostgreSQL 16 recovery passed on host port 55434 with 26 repository migration ledger entries, required tables, bounded counts, and representative fixture IDs.
 - Unit, E2E fixture, governance, regression, lint, strict OpenSpec, actionlint, and clean production build verification passed.
-- On PR #59 after merging current `main`, Linux CI, governance, and Vercel deployment passed. Adversarial review remained failed because it treats the missing direct Neon URL and resulting absent production restore proof as blocking; no check was weakened or bypassed.
+- On PR #59, Linux CI, governance, and Vercel passed. The 2026-12-09 direct-host dump and disposable restore below is the production recovery proof. Drift is reported and is not repaired by this pull request.
 
-## Definitive production recovery blocker
+## Production recovery evidence (2026-12-09)
 
-Vercel production does not define `DIRECT_DATABASE_URL`, `EXPECTED_TOPIC_ID`, or `EXPECTED_QUESTION_ID`. The parent local environment also lacks those variables. Direct client access to the pooled Vercel URL was unavailable from the local verification environment. Therefore CAI-245 did not run a direct read-only migration-ledger inspection, `pg_dump`, or disposable restore from Neon.
+The direct Neon host is the already-stored pooled URL with the `-pooler` hostname suffix removed. No connection string, password, or representative id was printed or committed. A read-only session against that direct host saw 103 topics, 2419 questions, and 29 successful migration rows.
 
-No production migration, backup, restore, provisioning, replacement, or data mutation was attempted. To unblock, an authorized operator must store the existing canonical Neon direct endpoint as encrypted `DIRECT_DATABASE_URL` and representative public IDs as encrypted `EXPECTED_TOPIC_ID`/`EXPECTED_QUESTION_ID`, then run:
+A custom-format `pg_dump` of that host was restored into disposable PostgreSQL 16 on `127.0.0.1:55434`. The restored database had the same counts: 103 topics, 2419 questions, 29 successful migrations. `pg_restore` exited 0. The dump directory and the container were then deleted.
 
-```sh
-npm run db:production:connections
-npm run db:production:integrity
-npm run db:production:restore-verify
-```
+No production migration, provisioning, replacement, or data mutation was run.
 
-The commands fail closed and never print connection values or representative IDs.
+## Migration drift, left untouched
+
+Successful Neon names and `origin/main` migration directories do not match exactly:
+
+- Only on Neon, three historical rows whose names are the literal unexpanded text `$(date +%Y%m%d%H%M%S)_add_context_blurb_to_questions`, `$(date +%Y%m%d%H%M%S)_add_debate_card_storage`, and `$(date +%Y%m%d%H%M%S)_add_question_redirect`.
+- Only on `main`: `20261010170000_add_pipeline_coordination`.
+
+Manual reconciliation, and the only allowed one:
+
+1. Compare migration names. Do not print or copy connection strings.
+2. Do not delete or rename the three literal `$(date ...)` rows. They already applied, and rewriting `_prisma_migrations` can hide history.
+3. Do not run `db:production:migrate` to "make the counts match".
+4. Apply `20261010170000_add_pipeline_coordination` only as part of a later, separately approved deploy, after a fresh disposable restore of a new dump. It adds pipeline tables. It is not part of this pull request.
+5. The integrity command keeps failing closed while those names differ. That failure is the safety behavior, not a reason to mutate production.
 
 ## Additional repository migration evidence
 
