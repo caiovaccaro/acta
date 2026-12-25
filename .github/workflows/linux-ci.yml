@@ -237,3 +237,6 @@ jobs:
 
       - name: Run production slice crawl end-to-end verification
         run: npm run test:p1-20:e2e
+
+      - name: Run Crawlee request-limit unit verification
+        run: npm run test:p1-21:unit

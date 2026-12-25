@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-265",
+  "changeId": "p1-21-crawlee-request-limit",
+  "openSpecCommand": "npx openspec validate p1-21-crawlee-request-limit --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-21:unit",
+    "integration": "npm run test:p1-20:integration",
+    "e2e": "npm run test:p1-20:e2e",
+    "regression": "npm run test:p1-21:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-21-crawlee-request-limit/specs/crawlee-request-limit/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "scripts/pipeline/__tests__/crawlee-request-limit.unit.test.mjs",
+    "openspec/changes/p1-21-crawlee-request-limit/proposal.md",
+    "openspec/changes/p1-21-crawlee-request-limit/design.md",
+    "openspec/changes/p1-21-crawlee-request-limit/tasks.md",
+    "openspec/changes/p1-21-crawlee-request-limit/specs/crawlee-request-limit/spec.md",
+    "openspec/changes/p1-21-crawlee-request-limit/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-265.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "scripts/pipeline/__tests__/crawlee-request-limit.unit.test.mjs",
+    "openspec/changes/p1-21-crawlee-request-limit",
+    "scripts/governance/__tests__/fixtures/cai-265.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-265.json"
+}

@@ -1,4 +1,4 @@
-import { CheerioCrawler, Configuration } from 'crawlee';
+import { CheerioCrawler, Configuration, RequestQueue } from 'crawlee';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,6 +29,10 @@ function rssFeedsForOutlet(outlet) {
             return null;
         })
         .filter((feed) => Boolean(feed?.url));
+}
+
+async function openIsolatedQueue(prefix) {
+    return RequestQueue.open(`${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 }
 
 function outletConfigFromRecord(outlet) {
@@ -72,6 +76,7 @@ export async function refreshDatabaseOutletFeeds() {
             continue;
         }
         const rssCrawler = new CheerioCrawler({
+            requestQueue: await openIsolatedQueue('rss'),
             requestHandler: cheerioRouter,
             maxRequestsPerCrawl: rssRequests.length,
             additionalMimeTypes: ['application/rss+xml', 'application/atom+xml'],
@@ -119,6 +124,7 @@ export async function extractClaimedCrawlRequests(claimedIds) {
     }));
 
     const articleCrawler = new CheerioCrawler({
+        requestQueue: await openIsolatedQueue('articles'),
         requestHandler: cheerioRouter,
         maxRequestsPerCrawl: articleRequests.length,
         maxConcurrency: Math.min(articleRequests.length, 5),
