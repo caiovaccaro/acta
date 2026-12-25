@@ -43,8 +43,11 @@ export function validateWorkflowDocument(source) {
   if (/self-hosted/.test(source) || !/runs-on:\s*ubuntu-latest/.test(source)) {
     throw new Error('workflow must use the standard public runner');
   }
-  if (!/npm ci/.test(source) || !/db:migrate:deploy/.test(source) || !/pipeline:run-slice/.test(source)) {
-    throw new Error('workflow must install, migrate, and run a slice');
+  if (!/npm ci --include=dev/.test(source) || !/db:migrate:deploy/.test(source) || !/pipeline:run-slice/.test(source)) {
+    throw new Error('workflow must install development tools, migrate, and run a slice');
+  }
+  if (!/NODE_ENV:\s*production/.test(source)) {
+    throw new Error('workflow must run as production');
   }
   if (!/secrets\.(DATABASE_URL|OPENAI_API_KEY|TAVILY_API_KEY|RESEND_API_KEY|PIPELINE_EMAIL_TO|PIPELINE_EMAIL_FROM)/.test(source)) {
     throw new Error('workflow must consume the documented secret contract');
