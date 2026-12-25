@@ -158,6 +158,10 @@
         "test:p1-19:integration": "node --test scripts/pipeline/__tests__/production-workflow-dev-install.integration.test.mjs",
         "test:p1-19:e2e": "node --test scripts/pipeline/__tests__/production-workflow-dev-install.e2e.test.mjs",
         "test:p1-19:regression": "npm test",
+        "test:p1-20:unit": "node --test scripts/pipeline/__tests__/production-slice-real-crawl.unit.test.mjs",
+        "test:p1-20:integration": "node scripts/testing/ensure-pipeline-postgres.mjs && npm run db:generate && DATABASE_URL='postgresql://acta:acta@127.0.0.1:55435/acta_cai252' npx prisma db push --skip-generate --schema modules/db/prisma/schema.prisma && DATABASE_URL='postgresql://acta:acta@127.0.0.1:55435/acta_cai252' RUN_P1_20_DB_TESTS=1 node --import tsx --test scripts/pipeline/__tests__/production-slice-real-crawl.integration.test.mjs",
+        "test:p1-20:e2e": "node scripts/testing/ensure-pipeline-postgres.mjs && npm run db:generate && DATABASE_URL='postgresql://acta:acta@127.0.0.1:55435/acta_cai252' npx prisma db push --skip-generate --schema modules/db/prisma/schema.prisma && DATABASE_URL='postgresql://acta:acta@127.0.0.1:55435/acta_cai252' RUN_P1_20_E2E_TESTS=1 node --import tsx --test scripts/pipeline/__tests__/production-slice-real-crawl.e2e.test.mjs",
+        "test:p1-20:regression": "npm test",
         "verify:pr-ready": "node scripts/governance/verify-pr-ready.mjs"
     },
     "author": "Caio Vaccaro",
