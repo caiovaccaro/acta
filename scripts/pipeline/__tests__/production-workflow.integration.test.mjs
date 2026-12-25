@@ -34,7 +34,7 @@ test('workflow command sequence migrates and runs one slice without secret outpu
     return;
   }
   const source = await readProductionWorkflow(root);
-  assert.match(source, /npm ci/);
+  assert.match(source, /npm ci --include=dev/);
   assert.match(source, /npm run db:generate/);
   assert.match(source, /npm run config:validate:production/);
   assert.match(source, /npm run db:migrate:deploy/);

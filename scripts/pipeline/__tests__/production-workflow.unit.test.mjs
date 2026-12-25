@@ -17,6 +17,8 @@ test('production workflow is read-only, bounded, and scheduled safely', async ()
   assert.ok(330 < 360);
   assert.doesNotMatch(source, /echo .*secrets/);
   assert.doesNotMatch(source, /printenv/);
+  assert.match(source, /npm ci --include=dev/);
+  assert.match(source, /NODE_ENV:\s*production/);
 });
 
 test('dispatch inputs reject unsafe values and accept bounded caps', () => {

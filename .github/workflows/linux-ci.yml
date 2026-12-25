@@ -219,3 +219,12 @@ jobs:
 
       - name: Run soak end-to-end verification
         run: npm run test:p1-18:e2e
+
+      - name: Run production workflow install unit verification
+        run: npm run test:p1-19:unit
+
+      - name: Run production workflow install integration verification
+        run: npm run test:p1-19:integration
+
+      - name: Run production workflow install end-to-end verification
+        run: npm run test:p1-19:e2e
