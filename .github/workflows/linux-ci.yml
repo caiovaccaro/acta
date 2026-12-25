@@ -228,3 +228,12 @@ jobs:
 
       - name: Run production workflow install end-to-end verification
         run: npm run test:p1-19:e2e
+
+      - name: Run production slice crawl unit verification
+        run: npm run test:p1-20:unit
+
+      - name: Run production slice crawl integration verification
+        run: npm run test:p1-20:integration
+
+      - name: Run production slice crawl end-to-end verification
+        run: npm run test:p1-20:e2e

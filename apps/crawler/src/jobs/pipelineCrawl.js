@@ -1,0 +1,155 @@
+import { CheerioCrawler, Configuration } from 'crawlee';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+    CrawlStatus,
+    prisma,
+    resetStuckInProgressRequests,
+} from '@acta/db';
+import { cheerioRouter } from '../crawlers/articleCrawler.js';
+
+Configuration.getGlobalConfig().set('persistStorage', false);
+Configuration.getGlobalConfig().set('storageClientOptions', {
+    localDataDirectory: join(tmpdir(), `acta-pipeline-crawlee-${process.pid}`),
+});
+
+function rssFeedsForOutlet(outlet) {
+    const raw = outlet.rssFeeds || [];
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw
+        .map((feed) => {
+            if (typeof feed === 'string') {
+                return { name: null, url: feed };
+            }
+            if (feed && typeof feed === 'object') {
+                return { name: feed.name || null, url: feed.url || feed.link || null };
+            }
+            return null;
+        })
+        .filter((feed) => Boolean(feed?.url));
+}
+
+function outletConfigFromRecord(outlet) {
+    return {
+        name: outlet.name,
+        ideology: outlet.ideology,
+        rssFeeds: rssFeedsForOutlet(outlet),
+        paywallType: 'None',
+        requiresAuth: false,
+        contentPolicy: 'full-text',
+        rateLimit: { maxRPS: 5, jitterMs: 100 },
+    };
+}
+
+export async function recoverStuckCrawlRequests(staleRequestThresholdMinutes = 60) {
+    return resetStuckInProgressRequests(staleRequestThresholdMinutes);
+}
+
+export async function refreshDatabaseOutletFeeds() {
+    await recoverStuckCrawlRequests();
+    const outlets = await prisma.outlet.findMany({
+        orderBy: { name: 'asc' },
+    });
+    const requestsBefore = await prisma.crawlRequest.count();
+    let feedsProcessed = 0;
+    let feedsFailed = 0;
+
+    for (const outlet of outlets) {
+        const outletConfig = outletConfigFromRecord(outlet);
+        const rssRequests = outletConfig.rssFeeds.map((feed) => ({
+            url: feed.url,
+            label: 'rss',
+            userData: {
+                source: outlet.name,
+                feedUrl: feed.url,
+                feedName: feed.name,
+                outletConfig,
+            },
+        }));
+        if (rssRequests.length === 0) {
+            continue;
+        }
+        const rssCrawler = new CheerioCrawler({
+            requestHandler: cheerioRouter,
+            maxRequestsPerCrawl: rssRequests.length,
+            additionalMimeTypes: ['application/rss+xml', 'application/atom+xml'],
+            maxConcurrency: 5,
+            requestHandlerTimeoutSecs: 60,
+        });
+        try {
+            await rssCrawler.run(rssRequests);
+            feedsProcessed += rssRequests.length;
+        } catch (error) {
+            feedsFailed += rssRequests.length;
+            console.error(`RSS refresh failed for ${outlet.name}:`, error.message);
+        }
+    }
+
+    const requestsAfter = await prisma.crawlRequest.count();
+    return {
+        outlets: outlets.length,
+        feedsProcessed,
+        feedsFailed,
+        discovered: Math.max(0, requestsAfter - requestsBefore),
+    };
+}
+
+export async function extractClaimedCrawlRequests(claimedIds) {
+    if (claimedIds.length === 0) {
+        return { extracted: 0, failed: 0, unfinished: 0 };
+    }
+
+    const claimed = await prisma.crawlRequest.findMany({
+        where: { id: { in: claimedIds } },
+        include: { outlet: true },
+    });
+    const articleRequests = claimed.map((request) => ({
+        url: request.url,
+        label: 'article',
+        userData: {
+            crawlRequestId: request.id,
+            outletId: request.outletId,
+            source: request.outlet?.name || 'unknown',
+            outletConfig: request.outlet
+                ? outletConfigFromRecord(request.outlet)
+                : null,
+        },
+    }));
+
+    const articleCrawler = new CheerioCrawler({
+        requestHandler: cheerioRouter,
+        maxRequestsPerCrawl: articleRequests.length,
+        maxConcurrency: Math.min(articleRequests.length, 5),
+        requestHandlerTimeoutSecs: 60,
+    });
+
+    try {
+        await articleCrawler.run(articleRequests);
+    } catch (error) {
+        console.error('Claimed article extraction completed partially:', error.message);
+    }
+
+    await prisma.crawlRequest.updateMany({
+        where: {
+            id: { in: claimedIds },
+            status: CrawlStatus.in_progress,
+        },
+        data: { status: CrawlStatus.pending },
+    });
+
+    const grouped = await prisma.crawlRequest.groupBy({
+        by: ['status'],
+        where: { id: { in: claimedIds } },
+        _count: true,
+    });
+    const countByStatus = Object.fromEntries(
+        grouped.map(({ status, _count }) => [status, _count]),
+    );
+    return {
+        extracted: countByStatus[CrawlStatus.done] ?? 0,
+        failed: countByStatus[CrawlStatus.failed] ?? 0,
+        unfinished: countByStatus[CrawlStatus.pending] ?? 0,
+    };
+}

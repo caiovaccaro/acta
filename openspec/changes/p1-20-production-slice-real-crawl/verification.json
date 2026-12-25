@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-264",
+  "changeId": "p1-20-production-slice-real-crawl",
+  "openSpecCommand": "npx openspec validate p1-20-production-slice-real-crawl --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-20:unit",
+    "integration": "npm run test:p1-20:integration",
+    "e2e": "npm run test:p1-20:e2e",
+    "regression": "npm run test:p1-20:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-20-production-slice-real-crawl/specs/production-slice-real-crawl/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    "scripts/pipeline/run-slice.ts",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/production-slice-real-crawl.unit.test.mjs",
+    "scripts/pipeline/__tests__/production-slice-real-crawl.integration.test.mjs",
+    "scripts/pipeline/__tests__/production-slice-real-crawl.e2e.test.mjs",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "modules/db/src/pipeline/notifications.ts",
+    "openspec/changes/p1-20-production-slice-real-crawl/proposal.md",
+    "openspec/changes/p1-20-production-slice-real-crawl/design.md",
+    "openspec/changes/p1-20-production-slice-real-crawl/tasks.md",
+    "openspec/changes/p1-20-production-slice-real-crawl/specs/production-slice-real-crawl/spec.md",
+    "openspec/changes/p1-20-production-slice-real-crawl/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-264.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    "scripts/pipeline",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "modules/db/src/pipeline/notifications.ts",
+    "openspec/changes/p1-20-production-slice-real-crawl",
+    "scripts/governance/__tests__/fixtures/cai-264.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-264.json"
+}
