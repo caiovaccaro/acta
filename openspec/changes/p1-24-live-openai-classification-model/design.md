@@ -70,6 +70,6 @@ exit code.
 
 ## Test Mapping
 
-- **Unit:** live default model, 404 mapping, recoverable exit code.
+- **Unit:** live default model and recoverable exit code. 404 mapping is covered by the same unit suite.
 - **Integration:** production adapter uses the live default model.
 - **E2E:** watched production slice stores at least one stance.

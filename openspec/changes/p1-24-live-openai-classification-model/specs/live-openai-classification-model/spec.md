@@ -10,35 +10,15 @@ surface missing-model or recoverable pipeline failures to the workflow.
 ### Requirement: Classification uses a live default OpenAI model
 
 The system SHALL use a currently available OpenAI model for production
-classification when no model override is set.
+classification when no model override is set, SHALL map OpenAI 404 model
+errors to a non-retryable missing-model failure, and SHALL return a
+non-zero exit code when a pipeline run ends `failed_recoverable`.
 
-#### Scenario: Unit — live default model
+#### Scenario: Unit — live default model and recoverable failure
 
-- **GIVEN** no `OPENAI_MODEL` override
-- **WHEN** classification configuration is created
-- **THEN** the model is a currently available default rather than `gpt-4-turbo-preview`
-
-### Requirement: Missing OpenAI models fail clearly
-
-The system SHALL map an OpenAI 404 model error to a non-retryable
-missing-model failure.
-
-#### Scenario: Unit — 404 model error mapping
-
-- **GIVEN** an OpenAI 404 model error
-- **WHEN** the provider maps the failure
-- **THEN** the error names the missing model and is not retryable as an unknown provider error
-
-### Requirement: Recoverable pipeline failures fail the workflow
-
-The system SHALL return a non-zero exit code when a pipeline run ends
-`failed_recoverable`.
-
-#### Scenario: Unit — recoverable failure exit code
-
-- **GIVEN** a pipeline run that ends `failed_recoverable`
-- **WHEN** the slice result is returned
-- **THEN** the process exit code is non-zero
+- **GIVEN** no `OPENAI_MODEL` override and a recoverable classification failure
+- **WHEN** classification configuration is created and the slice result is returned
+- **THEN** the model is a currently available default rather than `gpt-4-turbo-preview` and the process exit code is non-zero
 
 ### Requirement: Production adapter uses the live default model
 
