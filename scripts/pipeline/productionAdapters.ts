@@ -5,6 +5,7 @@ import { createLLMConfigFromEnv } from '../../modules/core/src/llm/config';
 import {
   classifyArticleStances,
   calculateAndStoreVerdicts,
+  matchArticleToQuestions,
   processArticlesForTopics,
 } from '../../modules/core/src/analysis';
 import {
@@ -27,6 +28,9 @@ import { createLlmBudgetGuard } from '../../modules/db/src/repositories/llmBudge
 import { createLlmUsageSink } from '../../modules/db/src/repositories/llmUsageRepository';
 import { MAX_RETRY_ATTEMPTS } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
+
+const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
+const PRODUCTION_MAX_QUESTIONS_PER_ARTICLE = 3;
 
 export interface ProductionAdapterOptions {
   db: PrismaClient;
@@ -237,14 +241,21 @@ export function createProductionStageAdapters(
           where: { topicId: { in: topicIds }, isActive: true },
           include: { topic: true },
         });
-        if (!provider || questions.length === 0) {
+        const matches = await matchArticleToQuestions(article, questions, {
+          minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE,
+        });
+        const cappedQuestions = matches
+          .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
+          .map((match) => match.question);
+        if (!provider || cappedQuestions.length === 0) {
           skipped += 1;
           continue;
         }
         const results = await classifyArticleStances(
           article,
-          questions,
+          cappedQuestions,
           provider,
+          { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
         );
         if (results.length === 0) {
           skipped += 1;
