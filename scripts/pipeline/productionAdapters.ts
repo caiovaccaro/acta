@@ -26,7 +26,10 @@ import {
 } from '../../modules/db/src/pipeline/priorityClaim';
 import { createLlmBudgetGuard } from '../../modules/db/src/repositories/llmBudgetRepository';
 import { createLlmUsageSink } from '../../modules/db/src/repositories/llmUsageRepository';
-import { MAX_RETRY_ATTEMPTS } from '../../modules/db/src/repositories/crawlRequestRepository';
+import {
+  createOrUpdateCrawlRequest,
+  MAX_RETRY_ATTEMPTS,
+} from '../../modules/db/src/repositories/crawlRequestRepository';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -40,6 +43,93 @@ export interface ProductionAdapterOptions {
 
 async function crawlHelpers() {
   return import('../../apps/crawler/src/jobs/pipelineCrawl.js');
+}
+
+function asIdList(value: unknown): string[] {
+  if (!value || typeof value !== 'object') {
+    return [];
+  }
+  const ids = (value as { currentCrawlIds?: unknown }).currentCrawlIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+}
+
+async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
+  const stages = await db.pipelineStageRun.findMany({
+    where: {
+      pipelineRunId: runId,
+      stage: { in: ['rss_refresh', 'tavily_priority'] },
+    },
+  });
+  const ids = new Set<string>();
+  for (const stage of stages) {
+    for (const id of asIdList(stage.cursor)) {
+      ids.add(id);
+    }
+    for (const id of asIdList(stage.metrics)) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+async function currentRunCutoff(db: PrismaClient, runId: string): Promise<Date | null> {
+  const run = await db.pipelineRun.findUnique({
+    where: { id: runId },
+    select: { startedAt: true, createdAt: true },
+  });
+  return run?.startedAt ?? run?.createdAt ?? null;
+}
+
+function outletDomainMap(
+  outlets: Array<{ id: string; rssFeeds: unknown }>,
+): Map<string, string> {
+  const domains = new Map<string, string>();
+  for (const outlet of outlets) {
+    const feeds = Array.isArray(outlet.rssFeeds) ? outlet.rssFeeds : [];
+    for (const feed of feeds) {
+      const url = typeof feed === 'string'
+        ? feed
+        : feed && typeof feed === 'object'
+          ? String((feed as { url?: unknown; link?: unknown }).url
+            ?? (feed as { link?: unknown }).link
+            ?? '')
+          : '';
+      if (!url) {
+        continue;
+      }
+      try {
+        domains.set(new URL(url).hostname.replace(/^www\./, '').toLowerCase(), outlet.id);
+      } catch {
+        // Ignore outlet feeds that are not valid URLs.
+      }
+    }
+  }
+  return domains;
+}
+
+async function enqueueCurrentTavilyCrawls(db: PrismaClient, runId: string): Promise<string[]> {
+  const [signals, outlets] = await Promise.all([
+    db.trendSignal.findMany({ where: { pipelineRunId: runId } }),
+    db.outlet.findMany({ select: { id: true, rssFeeds: true } }),
+  ]);
+  const outletByDomain = outletDomainMap(outlets);
+  const ids: string[] = [];
+  for (const signal of signals) {
+    const domain = signal.domain.replace(/^www\./, '').toLowerCase();
+    const outletId = outletByDomain.get(domain);
+    if (!outletId) {
+      continue;
+    }
+    const crawl = await createOrUpdateCrawlRequest({
+      url: signal.url,
+      outletId,
+      status: 'pending',
+    });
+    if (crawl.status === 'pending') {
+      ids.push(crawl.id);
+    }
+  }
+  return ids;
 }
 
 function createProductionLlmProvider(
@@ -85,7 +175,29 @@ export function createProductionStageAdapters(
     db: options.db,
     client: { apiKey: env.TAVILY_API_KEY },
   });
-  adapters.tavily_priority = createTavilyPriorityAdapter({ db: options.db });
+  const tavilyPriority = createTavilyPriorityAdapter({ db: options.db });
+  adapters.tavily_priority = {
+    stage: 'tavily_priority',
+    async run(context): Promise<StageOutcome> {
+      const outcome = await tavilyPriority.run(context);
+      const currentCrawlIds = await enqueueCurrentTavilyCrawls(options.db, context.runId);
+      const metrics = outcome.metrics && typeof outcome.metrics === 'object'
+        ? outcome.metrics as Record<string, unknown>
+        : {};
+      return {
+        ...outcome,
+        cursor: {
+          ...(outcome.cursor && typeof outcome.cursor === 'object' ? outcome.cursor as Record<string, unknown> : {}),
+          currentCrawlIds,
+        },
+        metrics: {
+          ...metrics,
+          queued: currentCrawlIds.length,
+          currentCrawlIds,
+        },
+      };
+    },
+  };
   adapters.finalize = createShadowModerationAdapter({ db: options.db, env });
 
   adapters.rss_refresh = {
@@ -94,14 +206,18 @@ export function createProductionStageAdapters(
       const helpers = await crawlHelpers();
       const result = await helpers.refreshDatabaseOutletFeeds();
       await context.heartbeat();
+      const currentCrawlIds = result.currentCrawlIds ?? [];
       return {
         kind: 'completed',
+        cursor: { currentCrawlIds },
         metrics: {
           processed: result.discovered,
           discovered: result.discovered,
           feedsProcessed: result.feedsProcessed,
           feedsFailed: result.feedsFailed,
           outlets: result.outlets,
+          current: currentCrawlIds.length,
+          currentCrawlIds,
         },
         backlogRemaining: false,
       };
@@ -121,10 +237,14 @@ export function createProductionStageAdapters(
       let stored = 0;
       let failed = 0;
 
+      const currentIds = await loadCurrentRunCrawlIds(options.db, context.runId);
+
       while (stored < cap && claimedIds.length < claimBudget) {
         const catalog = await loadPriorityCatalog(options.db);
         catalog.crawls = catalog.crawls.filter(
-          (crawl) => crawl.attempts < MAX_RETRY_ATTEMPTS && !attemptedIds.has(crawl.id),
+          (crawl) => currentIds.has(crawl.id)
+            && crawl.attempts < MAX_RETRY_ATTEMPTS
+            && !attemptedIds.has(crawl.id),
         );
         const remaining = Math.min(cap - stored, claimBudget - claimedIds.length);
         const allocated = allocateKind(
@@ -148,9 +268,11 @@ export function createProductionStageAdapters(
       }
 
       const metrics = poolMetrics(allocatedItems, claimedIds);
-      const pending = await options.db.crawlRequest.count({
-        where: { status: 'pending' },
-      });
+      const pending = currentIds.size === 0
+        ? 0
+        : await options.db.crawlRequest.count({
+          where: { status: 'pending', id: { in: [...currentIds] } },
+        });
       return {
         kind: 'completed',
         metrics: {
@@ -160,6 +282,7 @@ export function createProductionStageAdapters(
           stored,
           failed,
           processed: stored,
+          current: currentIds.size,
           backlogRemaining: pending > 0,
         },
         backlogRemaining: pending > 0,
@@ -170,11 +293,17 @@ export function createProductionStageAdapters(
   adapters.topic_matching = {
     stage: 'topic_matching',
     async run(context): Promise<StageOutcome> {
-      const articles = await options.db.article.findMany({
-        where: { topicArticles: { none: {} } },
-        orderBy: { extractedAt: 'desc' },
-        take: Math.max(context.limits.maxNewArticles, 1),
-      });
+      const cutoff = await currentRunCutoff(options.db, context.runId);
+      const articles = cutoff
+        ? await options.db.article.findMany({
+          where: {
+            topicArticles: { none: {} },
+            extractedAt: { gte: cutoff },
+          },
+          orderBy: { extractedAt: 'desc' },
+          take: Math.max(context.limits.maxNewArticles, 1),
+        })
+        : [];
       const topics = await options.db.topic.findMany({
         where: { moderationStatus: 'approved' },
       });
@@ -194,21 +323,25 @@ export function createProductionStageAdapters(
   adapters.stance_classification = {
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
-      const eligibleArticles = await options.db.article.findMany({
-        where: {
-          articleAnalysisAttempts: { none: {} },
-          topicArticles: {
-            some: {
-              topic: {
-                moderationStatus: 'approved',
-                questions: { some: { isActive: true } },
+      const cutoff = await currentRunCutoff(options.db, context.runId);
+      const eligibleArticles = cutoff
+        ? await options.db.article.findMany({
+          where: {
+            extractedAt: { gte: cutoff },
+            articleAnalysisAttempts: { none: {} },
+            topicArticles: {
+              some: {
+                topic: {
+                  moderationStatus: 'approved',
+                  questions: { some: { isActive: true } },
+                },
               },
             },
           },
-        },
-        orderBy: { extractedAt: 'desc' },
-        take: context.limits.maxAnalysisArticles,
-      });
+          orderBy: { extractedAt: 'desc' },
+          take: context.limits.maxAnalysisArticles,
+        })
+        : [];
       const selectedIds = eligibleArticles.map((article) => article.id);
       const allocated = selectedIds.map((id) => ({
         id,

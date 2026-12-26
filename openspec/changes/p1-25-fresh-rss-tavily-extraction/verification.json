@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-269",
+  "changeId": "p1-25-fresh-rss-tavily-extraction",
+  "openSpecCommand": "npx openspec validate p1-25-fresh-rss-tavily-extraction --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-25:unit",
+    "integration": "npm run test:p1-25:integration",
+    "e2e": "npm run test:p1-25:e2e",
+    "regression": "npm run test:p1-25:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/specs/fresh-rss-tavily-extraction/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "apps/crawler/src/rss/handler.js",
+    "apps/crawler/src/rss/currentRssUrls.js",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/fresh-rss-tavily-extraction.unit.test.mjs",
+    "scripts/pipeline/__tests__/fresh-rss-tavily-extraction.integration.test.mjs",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
+    "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
+    "scripts/pipeline/__tests__/fixtureServer.mjs",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/proposal.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/design.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/tasks.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/specs/fresh-rss-tavily-extraction/spec.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-269.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "apps/crawler/src/rss/handler.js",
+    "apps/crawler/src/rss/currentRssUrls.js",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/fresh-rss-tavily-extraction.unit.test.mjs",
+    "scripts/pipeline/__tests__/fresh-rss-tavily-extraction.integration.test.mjs",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
+    "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
+    "scripts/pipeline/__tests__/fixtureServer.mjs",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction",
+    "scripts/governance/__tests__/fixtures/cai-269.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-269.json"
+}

@@ -18,18 +18,27 @@ describeDatabase('exhausted crawl retry integration', () => {
       data: {
         name: outletName,
         ideology: 'Center',
-        rssFeeds: [{ url: `${fixture.baseUrl}/feed.xml` }],
+        rssFeeds: [{ url: `${fixture.baseUrl}/feed-retry.xml` }],
       },
     });
     outletId = outlet.id;
     await prisma.crawlRequest.createMany({
-      data: [0, 1].map((index) => ({
-        url: `${fixture.baseUrl}/blocked-${index}`,
-        outletId,
-        status: 'pending',
-        attempts: 2,
-        createdAt: new Date(`2025-12-1${index + 1}T00:00:00.000Z`),
-      })),
+      data: [
+        ...[0, 1].map((index) => ({
+          url: `${fixture.baseUrl}/blocked-${index}`,
+          outletId,
+          status: 'pending',
+          attempts: 2,
+          createdAt: new Date(`2025-12-1${index + 1}T00:00:00.000Z`),
+        })),
+        {
+          url: `${fixture.baseUrl}/article-old`,
+          outletId,
+          status: 'pending',
+          attempts: 0,
+          createdAt: new Date('2025-01-01T00:00:00.000Z'),
+        },
+      ],
     });
   });
 
@@ -84,6 +93,9 @@ describeDatabase('exhausted crawl retry integration', () => {
     const blocked = await prisma.crawlRequest.findMany({
       where: { outletId, url: { contains: '/blocked-' } },
     });
+    const historical = await prisma.crawlRequest.findFirst({
+      where: { outletId, url: { contains: '/article-old' } },
+    });
     const inProgress = await prisma.crawlRequest.count({
       where: { outletId, status: 'in_progress' },
     });
@@ -96,6 +108,7 @@ describeDatabase('exhausted crawl retry integration', () => {
     assert.equal(blocked.length, 2);
     assert.ok(blocked.every((request) => request.status === 'failed'));
     assert.ok(blocked.every((request) => request.attempts >= 3));
+    assert.equal(historical?.status, 'pending');
     assert.ok(metrics.extracted >= 1);
     assert.ok(metrics.claimed >= metrics.extracted);
   });

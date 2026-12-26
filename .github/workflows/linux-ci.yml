@@ -258,3 +258,9 @@ jobs:
 
       - name: Run live OpenAI classification-model integration verification
         run: npm run test:p1-24:integration
+
+      - name: Run fresh RSS and Tavily extraction unit verification
+        run: npm run test:p1-25:unit
+
+      - name: Run fresh RSS and Tavily extraction integration verification
+        run: npm run test:p1-25:integration
