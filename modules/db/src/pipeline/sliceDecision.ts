@@ -147,5 +147,5 @@ export function evaluateSliceAction(input: {
 }
 
 export function isSuccessfulSliceStatus(status: PipelineRunStatus | 'lease_not_acquired'): boolean {
-  return status !== 'failed_terminal';
+  return status !== 'failed_terminal' && status !== 'failed_recoverable';
 }

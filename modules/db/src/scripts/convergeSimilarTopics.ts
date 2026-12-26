@@ -525,7 +525,7 @@ async function main() {
     const llmConfig = args.llmConfirm || args.llmCluster
       ? createLLMConfigFromEnv('convergence')
       : null;
-    const llmModel = llmConfig?.openai?.model || 'gpt-4-turbo-preview';
+    const llmModel = llmConfig?.openai?.model || 'gpt-4o-mini';
     const llmApiKey = llmConfig?.openai?.apiKey || '';
 
     const moderationStatuses = ['approved'];

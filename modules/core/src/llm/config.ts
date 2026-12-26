@@ -31,8 +31,10 @@ export type LLMTaskType =
   | 'convergence'
   | 'generation';
 
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
 function resolveOpenAIModel(taskType: LLMTaskType): string {
-  const baseModel = process.env.OPENAI_MODEL || 'gpt-4-turbo-preview';
+  const baseModel = process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
   const cheapModel = process.env.OPENAI_MODEL_CHEAP;
   const strongModel = process.env.OPENAI_MODEL_STRONG;
 

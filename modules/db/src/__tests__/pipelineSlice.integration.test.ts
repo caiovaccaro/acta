@@ -40,7 +40,7 @@ describeDatabase('pipeline slice repository integration', () => {
       }),
     });
 
-    expect(failed.exitCode).toBe(0);
+    expect(failed.exitCode).toBe(1);
     expect(failed.summary.status).toBe('failed_recoverable');
     const rss = failed.summary.stages.find((stage) => stage.stage === 'rss_refresh');
     expect(rss?.status).toBe('failed_recoverable');

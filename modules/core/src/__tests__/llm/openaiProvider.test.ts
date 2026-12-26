@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import OpenAI from 'openai';
 import { OpenAIProvider } from '../../llm/providers/openaiProvider';
 import {
   LLMProviderError,
@@ -10,13 +11,20 @@ import {
 
 // Mock OpenAI
 jest.mock('openai', () => {
-  return jest.fn().mockImplementation(() => ({
+  const actual = jest.requireActual('openai') as typeof import('openai');
+  const MockOpenAI = jest.fn().mockImplementation(() => ({
     chat: {
       completions: {
         create: jest.fn(),
       },
     },
-  }));
+  })) as unknown as typeof actual.default & { APIError: typeof actual.APIError };
+  MockOpenAI.APIError = actual.APIError;
+  return {
+    __esModule: true,
+    default: MockOpenAI,
+    APIError: actual.APIError,
+  };
 });
 
 describe('OpenAIProvider', () => {
@@ -41,7 +49,7 @@ describe('OpenAIProvider', () => {
 
     it('creates provider with default model', () => {
       const p = new OpenAIProvider({ apiKey: 'test-key' });
-      expect((p as any).model).toBe('gpt-4-turbo-preview');
+      expect((p as any).model).toBe('gpt-4o-mini');
     });
 
     it('creates provider with custom model', () => {
@@ -107,6 +115,25 @@ describe('OpenAIProvider', () => {
           month: new Date(),
         })
       ).rejects.toThrow();
+    });
+
+    it('maps missing-model 404 errors without retrying them as unknown failures', async () => {
+      const missingModel = 'The model `gpt-4-turbo-preview` does not exist or you do not have access to it.';
+      mockOpenAI.chat.completions.create.mockRejectedValue(
+        new OpenAI.APIError(404, { message: missingModel }, missingModel, undefined),
+      );
+
+      await expect(
+        provider.classifyStance({
+          article: { id: 'article-1', title: 'Test', textContent: 'Test' } as any,
+          question: { id: 'q1', questionText: 'Test?' } as any,
+          month: new Date(),
+        })
+      ).rejects.toEqual(expect.objectContaining({
+        retryable: false,
+        message: expect.stringContaining('gpt-4-turbo-preview'),
+      }));
+      expect(mockOpenAI.chat.completions.create).toHaveBeenCalledTimes(1);
     });
   });
 

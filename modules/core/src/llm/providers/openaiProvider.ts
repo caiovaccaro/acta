@@ -75,7 +75,7 @@ export class OpenAIProvider implements LLMProvider {
       apiKey: config.apiKey,
       timeout: config.timeout || 30000,
     });
-    this.model = config.model || 'gpt-4-turbo-preview';
+    this.model = config.model || 'gpt-4o-mini';
     this.maxRetries = config.maxRetries || 3;
     this.timeout = config.timeout || 30000;
     this.pricePerMillionInput = Number(process.env.OPENAI_COST_PER_MILLION_INPUT || 10);
@@ -1588,6 +1588,14 @@ Task:
 
       if (error.status === 408 || error.status === 504) {
         return new LLMTimeoutError('OpenAI request timeout', error);
+      }
+
+      if (error.status === 404) {
+        return new LLMProviderError(
+          error.message || 'OpenAI model or resource was not found',
+          error,
+          false,
+        );
       }
     }
 
