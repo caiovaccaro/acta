@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
     CrawlStatus,
+    MAX_RETRY_ATTEMPTS,
     prisma,
     resetStuckInProgressRequests,
 } from '@acta/db';
@@ -137,13 +138,34 @@ export async function extractClaimedCrawlRequests(claimedIds) {
         console.error('Claimed article extraction completed partially:', error.message);
     }
 
-    await prisma.crawlRequest.updateMany({
+    const unfinished = await prisma.crawlRequest.findMany({
         where: {
             id: { in: claimedIds },
             status: CrawlStatus.in_progress,
         },
-        data: { status: CrawlStatus.pending },
+        select: { id: true, attempts: true },
     });
+    const exhaustedIds = unfinished
+        .filter((request) => request.attempts >= MAX_RETRY_ATTEMPTS)
+        .map((request) => request.id);
+    const retryIds = unfinished
+        .filter((request) => request.attempts < MAX_RETRY_ATTEMPTS)
+        .map((request) => request.id);
+    if (exhaustedIds.length > 0) {
+        await prisma.crawlRequest.updateMany({
+            where: { id: { in: exhaustedIds } },
+            data: {
+                status: CrawlStatus.failed,
+                errorMessage: `Extraction failed after ${MAX_RETRY_ATTEMPTS} attempts`,
+            },
+        });
+    }
+    if (retryIds.length > 0) {
+        await prisma.crawlRequest.updateMany({
+            where: { id: { in: retryIds } },
+            data: { status: CrawlStatus.pending },
+        });
+    }
 
     const grouped = await prisma.crawlRequest.groupBy({
         by: ['status'],

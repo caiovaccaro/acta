@@ -17,6 +17,12 @@ export async function startFixtureServer() {
       return;
     }
 
+    if (request.url?.startsWith('/blocked-')) {
+      response.writeHead(403, { 'content-type': 'text/plain' });
+      response.end('blocked');
+      return;
+    }
+
     if (request.url?.startsWith('/article-')) {
       const index = request.url.split('-').at(-1);
       response.writeHead(200, { 'content-type': 'text/html' });
