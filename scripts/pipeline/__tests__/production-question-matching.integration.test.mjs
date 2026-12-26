@@ -74,6 +74,14 @@ describeDatabase('production question matching integration', () => {
         articleId,
       },
     });
+    await prisma.pipelineRun.create({
+      data: {
+        id: 'p123-integration',
+        trigger: 'manual',
+        status: 'running',
+        startedAt: new Date(article.extractedAt.getTime() - 1000),
+      },
+    });
   });
 
   after(async () => {
@@ -92,6 +100,7 @@ describeDatabase('production question matching integration', () => {
     if (outletId) {
       await prisma.outlet.deleteMany({ where: { id: outletId } });
     }
+    await prisma.pipelineRun.deleteMany({ where: { id: 'p123-integration' } });
     await prisma.$disconnect();
   });
 

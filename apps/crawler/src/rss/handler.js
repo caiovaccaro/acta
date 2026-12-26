@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { extractRSSItem, extractAtomEntry } from './extractors.js';
 import { createOrUpdateCrawlRequest, CrawlStatus, findArticleByUrl, findCrawlRequestByUrl } from '@acta/db';
+import { recordCurrentRssUrl } from './currentRssUrls.js';
 
 /**
  * Check if an article has already been processed
@@ -114,6 +115,8 @@ async function processRSSArticle(article, source, feedUrl, log, pushData, outlet
         log.warning(`Skipping article with no link: ${title}`);
         return { processed: false, reason: 'no_link' };
     }
+
+    recordCurrentRssUrl(link);
     
     // Skip if already processed (check PostgreSQL)
     if (await isArticleProcessed(link)) {
