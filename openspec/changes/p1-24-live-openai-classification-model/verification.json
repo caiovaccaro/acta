@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-268",
+  "changeId": "p1-24-live-openai-classification-model",
+  "openSpecCommand": "npx openspec validate p1-24-live-openai-classification-model --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-24:unit",
+    "integration": "npm run test:p1-24:integration",
+    "e2e": "npm run test:p1-24:e2e",
+    "regression": "npm run test:p1-24:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-24-live-openai-classification-model/specs/live-openai-classification-model/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    ".github/workflows/production-pipeline.yml",
+    "modules/core/src/llm/config.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "modules/db/src/pipeline/sliceDecision.ts",
+    "scripts/pipeline/__tests__/live-openai-classification-model.unit.test.mjs",
+    "scripts/pipeline/__tests__/live-openai-classification-model.integration.test.mjs",
+    "openspec/changes/p1-24-live-openai-classification-model/proposal.md",
+    "openspec/changes/p1-24-live-openai-classification-model/design.md",
+    "openspec/changes/p1-24-live-openai-classification-model/tasks.md",
+    "openspec/changes/p1-24-live-openai-classification-model/specs/live-openai-classification-model/spec.md",
+    "openspec/changes/p1-24-live-openai-classification-model/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-268.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    ".github/workflows/production-pipeline.yml",
+    "modules/core/src/llm/config.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "modules/db/src/pipeline/sliceDecision.ts",
+    "scripts/pipeline/__tests__/live-openai-classification-model.unit.test.mjs",
+    "scripts/pipeline/__tests__/live-openai-classification-model.integration.test.mjs",
+    "openspec/changes/p1-24-live-openai-classification-model",
+    "scripts/governance/__tests__/fixtures/cai-268.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-268.json"
+}

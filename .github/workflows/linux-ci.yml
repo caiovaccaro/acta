@@ -252,3 +252,9 @@ jobs:
 
       - name: Run production question-matching integration verification
         run: npm run test:p1-23:integration
+
+      - name: Run live OpenAI classification-model unit verification
+        run: npm run test:p1-24:unit
+
+      - name: Run live OpenAI classification-model integration verification
+        run: npm run test:p1-24:integration

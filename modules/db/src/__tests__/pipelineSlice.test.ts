@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { evaluateSliceAction } from '../pipeline/sliceDecision';
+import { evaluateSliceAction, isSuccessfulSliceStatus } from '../pipeline/sliceDecision';
 import { parseSliceConfig, SliceConfigurationError } from '../pipeline/sliceConfig';
 import { PIPELINE_STAGES } from '../pipeline/sliceStages';
 
@@ -113,5 +113,12 @@ describe('slice orchestration', () => {
       currentStage: 'preflight',
       stageOutcome: 'failed_terminal',
     })).toMatchObject({ action: 'fail', runStatus: 'failed_terminal' });
+  });
+
+  it('treats recoverable pipeline failures as unsuccessful slice results', () => {
+    expect(isSuccessfulSliceStatus('failed_recoverable')).toBe(false);
+    expect(isSuccessfulSliceStatus('failed_terminal')).toBe(false);
+    expect(isSuccessfulSliceStatus('completed')).toBe(true);
+    expect(isSuccessfulSliceStatus('paused_deadline')).toBe(true);
   });
 });
