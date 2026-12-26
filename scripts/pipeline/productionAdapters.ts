@@ -25,6 +25,7 @@ import {
 } from '../../modules/db/src/pipeline/priorityClaim';
 import { createLlmBudgetGuard } from '../../modules/db/src/repositories/llmBudgetRepository';
 import { createLlmUsageSink } from '../../modules/db/src/repositories/llmUsageRepository';
+import { MAX_RETRY_ATTEMPTS } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 export interface ProductionAdapterOptions {
@@ -108,18 +109,41 @@ export function createProductionStageAdapters(
     async run(context): Promise<StageOutcome> {
       const helpers = await crawlHelpers();
       await helpers.recoverStuckCrawlRequests();
-      const now = new Date();
-      const catalog = await loadPriorityCatalog(options.db);
-      const matches = matchCatalog(catalog);
-      const allocated = allocateKind(
-        crawlWorkItems(catalog, matches),
-        context.limits.maxNewArticles,
-        now,
-      );
-      const claimedIds = await claimAllocatedCrawls(allocated, options.db);
-      const extraction = await helpers.extractClaimedCrawlRequests(claimedIds);
-      const metrics = poolMetrics(allocated, claimedIds);
-      await context.heartbeat();
+      const cap = context.limits.maxNewArticles;
+      const claimBudget = Math.max(cap * MAX_RETRY_ATTEMPTS, cap);
+      const attemptedIds = new Set<string>();
+      const claimedIds: string[] = [];
+      const allocatedItems: Awaited<ReturnType<typeof allocateKind>> = [];
+      let stored = 0;
+      let failed = 0;
+
+      while (stored < cap && claimedIds.length < claimBudget) {
+        const catalog = await loadPriorityCatalog(options.db);
+        catalog.crawls = catalog.crawls.filter(
+          (crawl) => crawl.attempts < MAX_RETRY_ATTEMPTS && !attemptedIds.has(crawl.id),
+        );
+        const remaining = Math.min(cap - stored, claimBudget - claimedIds.length);
+        const allocated = allocateKind(
+          crawlWorkItems(catalog, matchCatalog(catalog)),
+          remaining,
+          new Date(),
+        );
+        const batchIds = await claimAllocatedCrawls(allocated, options.db);
+        if (batchIds.length === 0) {
+          break;
+        }
+        for (const id of batchIds) {
+          attemptedIds.add(id);
+        }
+        claimedIds.push(...batchIds);
+        allocatedItems.push(...allocated);
+        const extraction = await helpers.extractClaimedCrawlRequests(batchIds);
+        stored += extraction.extracted;
+        failed += extraction.failed;
+        await context.heartbeat();
+      }
+
+      const metrics = poolMetrics(allocatedItems, claimedIds);
       const pending = await options.db.crawlRequest.count({
         where: { status: 'pending' },
       });
@@ -128,10 +152,10 @@ export function createProductionStageAdapters(
         metrics: {
           ...metrics,
           claimed: claimedIds.length,
-          extracted: extraction.extracted,
-          stored: extraction.extracted,
-          failed: extraction.failed,
-          processed: extraction.extracted,
+          extracted: stored,
+          stored,
+          failed,
+          processed: stored,
           backlogRemaining: pending > 0,
         },
         backlogRemaining: pending > 0,

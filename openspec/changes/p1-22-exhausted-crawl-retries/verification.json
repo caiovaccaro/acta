@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-266",
+  "changeId": "p1-22-exhausted-crawl-retries",
+  "openSpecCommand": "npx openspec validate p1-22-exhausted-crawl-retries --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-22:unit",
+    "integration": "npm run test:p1-22:integration",
+    "e2e": "npm run test:p1-22:e2e",
+    "regression": "npm run test:p1-22:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-22-exhausted-crawl-retries/specs/exhausted-crawl-retries/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.unit.test.mjs",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
+    "scripts/pipeline/__tests__/fixtureServer.mjs",
+    "scripts/pipeline/__tests__/production-slice-real-crawl.unit.test.mjs",
+    "openspec/changes/p1-22-exhausted-crawl-retries/proposal.md",
+    "openspec/changes/p1-22-exhausted-crawl-retries/design.md",
+    "openspec/changes/p1-22-exhausted-crawl-retries/tasks.md",
+    "openspec/changes/p1-22-exhausted-crawl-retries/specs/exhausted-crawl-retries/spec.md",
+    "openspec/changes/p1-22-exhausted-crawl-retries/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-266.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    "apps/crawler/src/jobs/pipelineCrawl.js",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.unit.test.mjs",
+    "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
+    "scripts/pipeline/__tests__/fixtureServer.mjs",
+    "scripts/pipeline/__tests__/production-slice-real-crawl.unit.test.mjs",
+    "openspec/changes/p1-22-exhausted-crawl-retries",
+    "scripts/governance/__tests__/fixtures/cai-266.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-266.json"
+}

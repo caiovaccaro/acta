@@ -17,7 +17,7 @@ test('production slice CLI resolves real crawl and analysis adapters', async () 
   assert.match(adapters, /processArticlesForTopics/);
   assert.match(adapters, /classifyArticleStances/);
   assert.match(adapters, /calculateAndStoreVerdicts/);
-  assert.match(adapters, /extracted: extraction\.extracted/);
+  assert.match(adapters, /extracted: stored/);
   assert.match(crawl, /CheerioCrawler/);
   assert.doesNotMatch(crawl, /playwright/i);
   assert.doesNotMatch(adapters, /playwright/i);
