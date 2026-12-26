@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-267",
+  "changeId": "p1-23-production-question-matching",
+  "openSpecCommand": "npx openspec validate p1-23-production-question-matching --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:p1-23:unit",
+    "integration": "npm run test:p1-23:integration",
+    "e2e": "npm run test:p1-23:e2e",
+    "regression": "npm run test:p1-23:regression"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-23-production-question-matching/specs/production-question-matching/spec.md"
+  ],
+  "evidenceFiles": [
+    ".github/workflows/linux-ci.yml",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/production-question-matching.unit.test.mjs",
+    "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
+    "openspec/changes/p1-23-production-question-matching/proposal.md",
+    "openspec/changes/p1-23-production-question-matching/design.md",
+    "openspec/changes/p1-23-production-question-matching/tasks.md",
+    "openspec/changes/p1-23-production-question-matching/specs/production-question-matching/spec.md",
+    "openspec/changes/p1-23-production-question-matching/verification.json",
+    "scripts/governance/__tests__/fixtures/cai-267.md",
+    "package.json"
+  ],
+  "trackedPaths": [
+    ".github/workflows/linux-ci.yml",
+    "scripts/pipeline/productionAdapters.ts",
+    "scripts/pipeline/__tests__/production-question-matching.unit.test.mjs",
+    "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
+    "openspec/changes/p1-23-production-question-matching",
+    "scripts/governance/__tests__/fixtures/cai-267.md",
+    "package.json"
+  ],
+  "reportPath": "governance-reports/CAI-267.json"
+}

@@ -246,3 +246,9 @@ jobs:
 
       - name: Run exhausted crawl-retry integration verification
         run: npm run test:p1-22:integration
+
+      - name: Run production question-matching unit verification
+        run: npm run test:p1-23:unit
+
+      - name: Run production question-matching integration verification
+        run: npm run test:p1-23:integration
