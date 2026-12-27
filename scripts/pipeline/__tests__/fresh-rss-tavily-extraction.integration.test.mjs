@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { prisma } from '../../../modules/db/src/index.ts';
+import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
+import { createProductionStageAdapters } from '../productionAdapters.ts';
+import { startFixtureServer } from './fixtureServer.mjs';
+
+const describeDatabase = process.env.RUN_P1_25_DB_TESTS === '1' ? describe : describe.skip;
+
+describeDatabase('fresh RSS and Tavily extraction integration', () => {
+  const outletName = `P1-25 Fixture Outlet ${Date.now()}`;
+  let fixture;
+  let outletId;
+  const resource = `p125-${randomUUID()}`;
+  let runId;
+  let topicId;
+  let questionId;
+
+  before(async () => {
+    // The production slice may resume any unfinished run and refresh every outlet.
+    for (const model of [prisma.pipelineRun, prisma.outlet, prisma.trendSignal, prisma.topic]) {
+      assert.equal(await model.count(), 0, 'Use an empty, isolated test database');
+    }
+    fixture = await startFixtureServer();
+    const outlet = await prisma.outlet.create({
+      data: {
+        name: outletName,
+        ideology: 'Center',
+        rssFeeds: [{ url: `${fixture.baseUrl}/feed.xml` }],
+      },
+    });
+    outletId = outlet.id;
+    const topic = await prisma.topic.create({
+      data: {
+        name: 'Fixture climate policy',
+        questions: { create: { questionText: 'Does fixture climate policy work?', isActive: true } },
+      },
+      include: { questions: true },
+    });
+    topicId = topic.id;
+    questionId = topic.questions[0].id;
+    await prisma.crawlRequest.createMany({
+      data: ['pending', 'failed'].map((status, index) => ({
+        outletId, status, attempts: index,
+        url: `${fixture.baseUrl}/article-${index}`,
+        createdAt: new Date('2024-01-01T00:00:00Z'),
+      })),
+    });
+  });
+
+  after(async () => {
+    try {
+      if (runId) {
+        await prisma.trendSignal.deleteMany({ where: { pipelineRunId: runId } });
+        await prisma.pipelineNotification.deleteMany({ where: { pipelineRunId: runId } });
+        await prisma.pipelineLeaseEvent.deleteMany({ where: { resource } });
+        await prisma.pipelineLease.deleteMany({ where: { resource } });
+        await prisma.pipelineRun.delete({ where: { id: runId } });
+      }
+      // Fixture-owned children (including stages, questions and stances) cascade.
+      if (outletId) await prisma.outlet.delete({ where: { id: outletId } });
+      if (topicId) await prisma.topic.delete({ where: { id: topicId } });
+    } finally {
+      await fixture?.close();
+      await prisma.$disconnect();
+    }
+  });
+
+  it('scores only fresh RSS and Tavily claims despite resurfaced and concurrent work', async () => {
+    const stance = { stance: 'YesItSeemsSo', confidence: 0.9, reasoning: 'fixture' };
+    const adapters = createProductionStageAdapters({
+      db: prisma,
+      env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
+      llmProvider: {
+        classifyStance: async () => stance,
+        batchClassifyStances: async ({ items }) => items.map(() => stance),
+      },
+    });
+    adapters.tavily_trends.run = async (context) => {
+      runId = context.runId;
+      await prisma.trendSignal.createMany({
+        data: ['0', '1', 'tavily'].map((suffix) => ({
+          pipelineRunId: runId, query: 'fixture', title: 'Fixture climate policy',
+          domain: new URL(fixture.baseUrl).hostname,
+          url: `${fixture.baseUrl}/article-${suffix}`,
+        })),
+      });
+      return { kind: 'completed' };
+    };
+    // Newer than the claimed articles. One tests matching, the other classification.
+    const extract = adapters.article_extraction.run;
+    adapters.article_extraction.run = async (context) => {
+      const outcome = await extract(context);
+      for (const matched of [false, true]) {
+        await prisma.article.create({
+          data: {
+            outletId, url: `${fixture.baseUrl}/other-${matched}`,
+            title: 'Fixture climate policy', textContent: 'Does fixture climate policy work?',
+            ...(matched && { topicArticles: { create: { topicId } } }),
+          },
+        });
+      }
+      return outcome;
+    };
+    const result = await runPipelineSlice({
+      argv: [
+        '--max-runtime-minutes=285',
+        '--max-new-articles=2',
+        '--max-analysis-articles=2',
+        '--trigger=manual',
+      ],
+      env: {
+        DATABASE_URL: process.env.DATABASE_URL,
+        ACTA_LLM_MONTHLY_CEILING_USD: '30.000000',
+      },
+      db: prisma,
+      resource,
+      adapters,
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.ok(runId);
+    const metrics = (name) => result.summary.stages.find(({ stage }) => stage === name).metrics;
+    const crawls = await prisma.crawlRequest.findMany({ where: { outletId }, orderBy: { url: 'asc' } });
+    assert.deepEqual(crawls.map(({ url }) => new URL(url).pathname),
+      ['/article-0', '/article-1', '/article-2', '/article-tavily']);
+    const [pending, failed, rss, tavily] = crawls;
+    assert.equal(pending.status, 'pending');
+    assert.equal(pending.attempts, 0);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.attempts, 1);
+    assert.deepEqual(metrics('rss_refresh').currentCrawlIds, [rss.id]);
+    assert.deepEqual(metrics('tavily_priority').currentCrawlIds, [tavily.id]);
+    assert.deepEqual(metrics('article_extraction').claimedIds.toSorted(), [rss.id, tavily.id].sort());
+    assert.equal(metrics('topic_matching').matched, 2);
+    const scored = await prisma.articleStance.findMany({
+      where: { questionId }, include: { article: true },
+    });
+    assert.deepEqual(scored.map(({ article }) => article.crawlRequestId).sort(), [rss.id, tavily.id].sort());
+    const unrelated = await prisma.article.findMany({
+      where: { outletId, url: { startsWith: `${fixture.baseUrl}/other-` } },
+      include: { topicArticles: true, articleAnalysisAttempts: true },
+    });
+    assert.equal(unrelated.length, 2);
+    for (const article of unrelated) {
+      assert.equal(article.topicArticles.length, Number(article.url.endsWith('true')));
+      assert.equal(article.articleAnalysisAttempts.length, 0);
+    }
+  });
+
+  it('isolates concurrent refreshes and competing Tavily inserts across outlets', async () => {
+    const { refreshDatabaseOutletFeeds } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const { insertFreshCrawls } = await import('../../../apps/crawler/src/rss/currentRssUrls.js');
+    const other = await startFixtureServer();
+    let second;
+    try {
+      second = await prisma.outlet.create({
+        data: { name: randomUUID(), ideology: 'Center', rssFeeds: [{ url: other.baseUrl + '/feed.xml' }] },
+      });
+      const [a, b, tavily] = await Promise.all([
+        refreshDatabaseOutletFeeds(),
+        refreshDatabaseOutletFeeds(),
+        insertFreshCrawls(prisma, ['0', 'signal'].map((suffix) => ({
+          url: other.baseUrl + '/article-' + suffix, outletId: second.id,
+        })), (url) => url),
+      ]);
+      for (const refresh of [a, b]) {
+        assert.equal(refresh.feedsProcessed, 2);
+        assert.equal(refresh.feedsFailed, 0);
+      }
+      const rows = await prisma.crawlRequest.findMany({ where: { outletId: second.id } });
+      assert.equal(rows.length, 4);
+      const ids = [...a.currentCrawlIds, ...b.currentCrawlIds, ...tavily];
+      assert.deepEqual(ids.sort(), rows.map(({ id }) => id).sort());
+      for (const row of rows) {
+        assert.equal(new URL(row.url).origin, other.baseUrl);
+        if (row.url.endsWith('/article-signal')) assert.ok(tavily.includes(row.id));
+        if (row.url.endsWith('/article-1') || row.url.endsWith('/article-2')) {
+          assert.ok(!tavily.includes(row.id));
+        }
+      }
+    } finally {
+      if (second) await prisma.outlet.delete({ where: { id: second.id } });
+      await other.close();
+    }
+  });
+});

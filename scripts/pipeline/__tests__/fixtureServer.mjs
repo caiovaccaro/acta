@@ -3,15 +3,26 @@ import { createServer } from 'node:http';
 export async function startFixtureServer() {
   let baseUrl = '';
   const server = createServer((request, response) => {
-    if (request.url === '/feed.xml') {
+    if (request.url === '/feed.xml' || request.url === '/feed-retry.xml') {
+      const items = request.url === '/feed-retry.xml'
+        ? [
+          { title: 'Blocked fixture 0', link: `${baseUrl}/blocked-0` },
+          { title: 'Blocked fixture 1', link: `${baseUrl}/blocked-1` },
+          { title: 'Fixture climate policy article 0', link: `${baseUrl}/article-0` },
+          { title: 'Fixture climate policy article 1', link: `${baseUrl}/article-1` },
+        ]
+        : Array.from({ length: 3 }, (_, index) => ({
+          title: `Fixture climate policy article ${index}`,
+          link: `${baseUrl}/article-${index}`,
+        }));
       response.writeHead(200, { 'content-type': 'application/rss+xml' });
       response.end(`<?xml version="1.0" encoding="UTF-8"?>
         <rss version="2.0"><channel><title>Fixture</title>
-        ${Array.from({ length: 3 }, (_, index) => `
+        ${items.map((item) => `
           <item>
-            <title>Fixture climate policy article ${index}</title>
-            <link>${baseUrl}/article-${index}</link>
-            <description>Fixture climate policy description ${index}</description>
+            <title>${item.title}</title>
+            <link>${item.link}</link>
+            <description>${item.title}</description>
           </item>`).join('')}
         </channel></rss>`);
       return;

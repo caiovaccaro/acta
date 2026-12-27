@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import {
     CrawlStatus,
     MAX_RETRY_ATTEMPTS,
+    normalizeUrl,
     prisma,
     resetStuckInProgressRequests,
 } from '@acta/db';
 import { cheerioRouter } from '../crawlers/articleCrawler.js';
+import { currentRssBatch, insertFreshCrawls } from '../rss/currentRssUrls.js';
 
 Configuration.getGlobalConfig().set('persistStorage', false);
 Configuration.getGlobalConfig().set('storageClientOptions', {
@@ -54,12 +56,11 @@ export async function recoverStuckCrawlRequests(staleRequestThresholdMinutes = 6
 
 export async function refreshDatabaseOutletFeeds() {
     await recoverStuckCrawlRequests();
+    const successfulBatches = [];
     const outlets = await prisma.outlet.findMany({
         orderBy: { name: 'asc' },
     });
-    const requestsBefore = await prisma.crawlRequest.count();
-    let feedsProcessed = 0;
-    let feedsFailed = 0;
+    let requestedFeeds = 0;
 
     for (const outlet of outlets) {
         const outletConfig = outletConfigFromRecord(outlet);
@@ -67,6 +68,7 @@ export async function refreshDatabaseOutletFeeds() {
             url: feed.url,
             label: 'rss',
             userData: {
+                pipelineRefresh: true,
                 source: outlet.name,
                 feedUrl: feed.url,
                 feedName: feed.name,
@@ -76,9 +78,14 @@ export async function refreshDatabaseOutletFeeds() {
         if (rssRequests.length === 0) {
             continue;
         }
+        requestedFeeds += rssRequests.length;
         const rssCrawler = new CheerioCrawler({
             requestQueue: await openIsolatedQueue('rss'),
-            requestHandler: cheerioRouter,
+            requestHandler: async (context) => {
+                const candidates = [];
+                await currentRssBatch.run(candidates, () => cheerioRouter(context));
+                successfulBatches.push(candidates);
+            },
             maxRequestsPerCrawl: rssRequests.length,
             additionalMimeTypes: ['application/rss+xml', 'application/atom+xml'],
             maxConcurrency: 5,
@@ -86,19 +93,22 @@ export async function refreshDatabaseOutletFeeds() {
         });
         try {
             await rssCrawler.run(rssRequests);
-            feedsProcessed += rssRequests.length;
         } catch (error) {
-            feedsFailed += rssRequests.length;
             console.error(`RSS refresh failed for ${outlet.name}:`, error.message);
         }
     }
 
-    const requestsAfter = await prisma.crawlRequest.count();
+    const feedsProcessed = successfulBatches.length;
+    const feedsFailed = requestedFeeds - feedsProcessed;
+    // Preserve successful outlets during a partial outage, but surface total failure.
+    if (feedsFailed && !feedsProcessed) throw new Error(`RSS refresh failed for ${feedsFailed} feed(s)`);
+    const currentCrawlIds = await insertFreshCrawls(prisma, successfulBatches.flat(), normalizeUrl);
     return {
         outlets: outlets.length,
         feedsProcessed,
         feedsFailed,
-        discovered: Math.max(0, requestsAfter - requestsBefore),
+        discovered: currentCrawlIds.length,
+        currentCrawlIds,
     };
 }
 

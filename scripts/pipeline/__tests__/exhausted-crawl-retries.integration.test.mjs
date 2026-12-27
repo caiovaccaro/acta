@@ -11,6 +11,8 @@ describeDatabase('exhausted crawl retry integration', () => {
   const outletName = `P1-22 Fixture Outlet ${Date.now()}`;
   let fixture;
   let outletId;
+  let runId;
+  const resource = `p122-integration-crawl-${Date.now()}`;
 
   before(async () => {
     fixture = await startFixtureServer();
@@ -18,18 +20,20 @@ describeDatabase('exhausted crawl retry integration', () => {
       data: {
         name: outletName,
         ideology: 'Center',
-        rssFeeds: [{ url: `${fixture.baseUrl}/feed.xml` }],
+        rssFeeds: [{ url: `${fixture.baseUrl}/feed-retry.xml` }],
       },
     });
     outletId = outlet.id;
     await prisma.crawlRequest.createMany({
-      data: [0, 1].map((index) => ({
-        url: `${fixture.baseUrl}/blocked-${index}`,
-        outletId,
-        status: 'pending',
-        attempts: 2,
-        createdAt: new Date(`2025-12-1${index + 1}T00:00:00.000Z`),
-      })),
+      data: [
+        {
+          url: `${fixture.baseUrl}/article-old`,
+          outletId,
+          status: 'pending',
+          attempts: 0,
+          createdAt: new Date('2025-01-01T00:00:00.000Z'),
+        },
+      ],
     });
   });
 
@@ -39,15 +43,44 @@ describeDatabase('exhausted crawl retry integration', () => {
       await prisma.crawlRequest.deleteMany({ where: { outletId } });
       await prisma.outlet.delete({ where: { id: outletId } });
     }
-    await prisma.pipelineLeaseEvent.deleteMany();
-    await prisma.pipelineLease.deleteMany();
-    await prisma.pipelineStageRun.deleteMany();
-    await prisma.pipelineRun.deleteMany();
+    if (runId) {
+      await prisma.pipelineLeaseEvent.deleteMany({ where: { resource } });
+      await prisma.pipelineLease.deleteMany({ where: { resource } });
+      await prisma.pipelineRun.delete({ where: { id: runId } });
+    }
     await prisma.$disconnect();
     await fixture.close();
   });
 
   it('stores fetchable articles after the oldest claimed pages fail', async () => {
+    const adapters = createProductionStageAdapters({
+      db: prisma,
+      env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
+      llmProvider: {
+        classifyStance: async () => ({
+          stance: 'YesItSeemsSo',
+          confidence: 0.9,
+          reasoning: 'fixture',
+        }),
+        batchClassifyStances: async ({ items }) => items.map(() => ({
+          stance: 'YesItSeemsSo',
+          confidence: 0.9,
+          reasoning: 'fixture',
+        })),
+      },
+    });
+    const refresh = adapters.rss_refresh.run;
+    adapters.rss_refresh.run = async (context) => {
+      runId = context.runId;
+      const outcome = await refresh(context);
+      // Simulate two earlier attempts on this fetch's oldest requests.
+      const seeded = await prisma.crawlRequest.updateMany({
+        where: { outletId, id: { in: outcome.metrics.currentCrawlIds }, url: { contains: '/blocked-' } },
+        data: { attempts: 2, createdAt: new Date('2025-12-11T00:00:00Z') },
+      });
+      assert.equal(seeded.count, 2);
+      return outcome;
+    };
     const result = await runPipelineSlice({
       argv: [
         '--max-runtime-minutes=285',
@@ -60,29 +93,17 @@ describeDatabase('exhausted crawl retry integration', () => {
         ACTA_LLM_MONTHLY_CEILING_USD: '30.000000',
       },
       db: prisma,
-      resource: 'p122-integration-crawl',
+      resource,
       ownerToken: 'owner-p122-integration',
-      adapters: createProductionStageAdapters({
-        db: prisma,
-        env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
-        llmProvider: {
-          classifyStance: async () => ({
-            stance: 'YesItSeemsSo',
-            confidence: 0.9,
-            reasoning: 'fixture',
-          }),
-          batchClassifyStances: async ({ items }) => items.map(() => ({
-            stance: 'YesItSeemsSo',
-            confidence: 0.9,
-            reasoning: 'fixture',
-          })),
-        },
-      }),
+      adapters,
     });
 
     const articles = await prisma.article.count({ where: { outletId } });
     const blocked = await prisma.crawlRequest.findMany({
       where: { outletId, url: { contains: '/blocked-' } },
+    });
+    const historical = await prisma.crawlRequest.findFirst({
+      where: { outletId, url: { contains: '/article-old' } },
     });
     const inProgress = await prisma.crawlRequest.count({
       where: { outletId, status: 'in_progress' },
@@ -96,6 +117,8 @@ describeDatabase('exhausted crawl retry integration', () => {
     assert.equal(blocked.length, 2);
     assert.ok(blocked.every((request) => request.status === 'failed'));
     assert.ok(blocked.every((request) => request.attempts >= 3));
+    assert.equal(historical?.status, 'pending');
+    assert.equal(historical.attempts, 0);
     assert.ok(metrics.extracted >= 1);
     assert.ok(metrics.claimed >= metrics.extracted);
   });

@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { extractRSSItem, extractAtomEntry } from './extractors.js';
 import { createOrUpdateCrawlRequest, CrawlStatus, findArticleByUrl, findCrawlRequestByUrl } from '@acta/db';
+import { currentRssBatch } from './currentRssUrls.js';
 
 /**
  * Check if an article has already been processed
@@ -113,6 +114,12 @@ async function processRSSArticle(article, source, feedUrl, log, pushData, outlet
     if (!link) {
         log.warning(`Skipping article with no link: ${title}`);
         return { processed: false, reason: 'no_link' };
+    }
+
+    const batch = currentRssBatch.getStore();
+    if (batch) {
+        batch.push({ url: link, outletId });
+        return { processed: true };
     }
     
     // Skip if already processed (check PostgreSQL)

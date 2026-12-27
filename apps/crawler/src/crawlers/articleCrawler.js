@@ -1,3 +1,4 @@
+import { currentRssBatch } from '../rss/currentRssUrls.js';
 import { createCheerioRouter } from 'crawlee';
 import { setupParser, processRSSFeed } from '../utils/index.js';
 import { processAndSaveArticle } from '../services/articleService.js';
@@ -19,6 +20,9 @@ export const router = {
 // RSS handler (Cheerio only)
 const rssHandler = async (context) => {
     const { request, log, pushData } = context;
+    if (request.userData?.pipelineRefresh && !Array.isArray(currentRssBatch.getStore())) {
+        throw new Error('Missing pipeline RSS batch');
+    }
     const source = request.userData?.source || 'unknown';
     const outletConfig = request.userData?.outletConfig;
     const feedUrl = request.userData?.feedUrl || request.loadedUrl;
@@ -55,6 +59,7 @@ const rssHandler = async (context) => {
     
     // Debug: Log feed content info
     if (!body || (typeof body === 'string' && body.length === 0)) {
+        if (request.userData?.pipelineRefresh) throw new Error('Empty pipeline RSS response');
         log.error(`RSS feed body is empty for ${source}: ${feedUrl}`);
         log.error(`Context keys: ${Object.keys(context).join(', ')}`);
         if (context.response) {
@@ -122,6 +127,7 @@ const rssHandler = async (context) => {
     }
     
     if (!outletId) {
+        if (request.userData?.pipelineRefresh) throw new Error('Missing pipeline RSS outlet');
         log.error(`Cannot process RSS feed - outletId is null for ${source}`);
         return;
     }
