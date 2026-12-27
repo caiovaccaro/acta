@@ -170,7 +170,7 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         .map((request) => request.id);
     if (exhaustedIds.length > 0) {
         await prisma.crawlRequest.updateMany({
-            where: { id: { in: exhaustedIds } },
+            where: { id: { in: exhaustedIds }, status: CrawlStatus.in_progress },
             data: {
                 status: CrawlStatus.failed,
                 errorMessage: `Extraction failed after ${MAX_RETRY_ATTEMPTS} attempts`,
@@ -179,7 +179,7 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
     }
     if (retryIds.length > 0) {
         await prisma.crawlRequest.updateMany({
-            where: { id: { in: retryIds } },
+            where: { id: { in: retryIds }, status: CrawlStatus.in_progress },
             data: { status: CrawlStatus.pending },
         });
     }
@@ -189,9 +189,17 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         where: { id: { in: claimedIds } },
         _count: true,
     });
+    return summarizeExtractionClaims(grouped, claimedIds.length);
+}
+
+export function summarizeExtractionClaims(grouped, expectedCount) {
     const countByStatus = Object.fromEntries(
         grouped.map(({ status, _count }) => [status, _count]),
     );
+    const accounted = grouped.reduce((sum, row) => sum + row._count, 0);
+    if (countByStatus[CrawlStatus.in_progress] || accounted !== expectedCount) {
+        throw new Error('Could not reconcile all extraction claims');
+    }
     return {
         extracted: countByStatus[CrawlStatus.done] ?? 0,
         failed: countByStatus[CrawlStatus.failed] ?? 0,

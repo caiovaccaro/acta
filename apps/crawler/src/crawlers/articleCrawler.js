@@ -186,6 +186,7 @@ const articleHandler = async (context) => {
                     log.error(`Marked crawl request ${crawlRequestId} as failed - no outlet ID`);
                 } catch (updateError) {
                     log.error(`Failed to update crawl request status: ${updateError.message}`);
+                    throw updateError;
                 }
             }
             return;
@@ -206,6 +207,7 @@ const articleHandler = async (context) => {
                     log.error(`Marked crawl request ${crawlRequestId} as failed - no parser available`);
                 } catch (updateError) {
                     log.error(`Failed to update crawl request status: ${updateError.message}`);
+                    throw updateError;
                 }
             }
             return;
@@ -255,6 +257,7 @@ const articleHandler = async (context) => {
                 );
             } catch (updateError) {
                 log.error(`Failed to update crawl request status: ${updateError.message}`);
+                throw updateError;
             }
         }
     }
@@ -274,6 +277,7 @@ const articleHandler = async (context) => {
                 log.error(`Marked crawl request ${crawlRequestId} as failed due to unhandled error`);
             } catch (updateError) {
                 log.error(`Failed to update crawl request status for unhandled error: ${updateError.message}`);
+                throw updateError;
             }
         }
         

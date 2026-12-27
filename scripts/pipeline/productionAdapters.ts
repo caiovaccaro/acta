@@ -57,26 +57,27 @@ function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'cur
 
 async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
   const run = await db.pipelineRun.findUniqueOrThrow({
-    where: { id: runId }, select: { createdAt: true },
+    where: { id: runId }, select: { startedAt: true, createdAt: true },
   });
   const stages = await db.pipelineStageRun.findMany({
     where: {
       pipelineRunId: runId,
       stage: { in: ['rss_refresh', 'tavily_priority'] },
+      status: 'completed',
     },
   });
   const ids = new Set<string>();
   for (const stage of stages) {
+    // Only final inserts recorded by both outputs of the same discovery stage
+    // can authorize extraction. Never combine conflicting checkpoints by union.
+    const inserted = new Set(asIdList(stage.metrics));
     for (const id of asIdList(stage.cursor)) {
-      ids.add(id);
-    }
-    for (const id of asIdList(stage.metrics)) {
-      ids.add(id);
+      if (inserted.has(id)) ids.add(id);
     }
   }
   // A stale checkpoint cannot authorize a pending row from an earlier run.
   const current = await db.crawlRequest.findMany({
-    where: { id: { in: [...ids] }, createdAt: { gte: run.createdAt } },
+    where: { id: { in: [...ids] }, createdAt: { gte: run.startedAt ?? run.createdAt } },
     select: { id: true, url: true },
   });
   return new Set(current.filter(({ url }) => validCrawlUrl(url)).map(({ id }) => id));
@@ -87,9 +88,7 @@ async function currentRunArticles(db: PrismaClient, runId: string) {
     where: { id: runId },
     select: { startedAt: true, createdAt: true },
   });
-  // A resumed slice refreshes startedAt. Keep the original run boundary
-  // so its earlier extraction claims remain available after a restart.
-  const cutoff = run?.createdAt ?? run?.startedAt;
+  const cutoff = run?.startedAt ?? run?.createdAt;
   if (!cutoff) return null;
   const stages = await db.pipelineStageRun.findMany({
     where: { pipelineRunId: runId, stage: 'article_extraction' },
@@ -263,6 +262,9 @@ export function createProductionStageAdapters(
           remaining,
           new Date(),
         );
+        if (allocated.some(({ id }) => !currentIds.has(id))) {
+          throw new Error('Allocation outside current fetch');
+        }
         const batchIds = await claimAllocatedCrawls(allocated, options.db);
         if (batchIds.length === 0) {
           break;
@@ -282,6 +284,7 @@ export function createProductionStageAdapters(
       const claimsInProgress = await options.db.crawlRequest.count({
         where: { status: 'in_progress', id: { in: claimedIds } },
       });
+      if (claimsInProgress > 0) throw new Error('Extraction left unfinished claims');
       const pending = currentIds.size === 0
         ? 0
         : await options.db.crawlRequest.count({
