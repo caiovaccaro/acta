@@ -72,15 +72,18 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       data: { topicId, questionText: 'Does fixture climate policy reduce emissions?', isActive: true },
     });
     const stance = { stance: 'YesItSeemsSo', confidence: 0.9, reasoning: 'fixture' };
+    let paidPairs = 0;
     const adapters = createProductionStageAdapters({
       db: prisma,
       env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
       llmProvider: {
         classifyStance: async () => stance,
-        batchClassifyStances: async ({ items }) => items.map(({ question }) =>
-          question.text === rejected.questionText
+        batchClassifyStances: async ({ items }) => {
+          paidPairs += items.length;
+          return items.map(({ question }) => question.text === rejected.questionText
             ? { stance: 'Unclear', confidence: 0.1, reasoning: 'unrelated' }
-            : stance),
+            : stance);
+        },
       },
     });
     adapters.tavily_trends.run = async (context) => {
@@ -127,6 +130,15 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       }
       return outcome;
     };
+    const classify = adapters.stance_classification.run;
+    adapters.stance_classification.run = async (context) => {
+      // Interrupt after the first article's writes, before the stage can checkpoint.
+      await assert.rejects(classify({
+        ...context, heartbeat: async () => { throw new Error('fixture interruption'); },
+      }), /fixture interruption/);
+      assert.equal(paidPairs, 2);
+      return classify(context);
+    };
     const result = await runPipelineSlice({
       argv: [
         '--max-runtime-minutes=285',
@@ -164,6 +176,8 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     assert.equal(metrics('stance_classification').noQuestionMatch, 0);
     assert.equal(metrics('topic_matching').matched, 2);
     const classification = metrics('stance_classification');
+    assert.equal(paidPairs, 4);
+    assert.equal(classification.recoveredAttempts, 2);
     assert.equal(classification.classificationAttempts, 4);
     assert.equal(classification.unlinkedAttempts, 2);
     assert.equal(classification.stored, 2);

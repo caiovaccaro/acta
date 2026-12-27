@@ -31,6 +31,7 @@ import {
 } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { normalizeUrl } from '../../modules/db/src/utils/urlNormalizer';
 import { insertFreshCrawls, validCrawlUrl } from '../../apps/crawler/src/rss/currentRssUrls.js';
+import { getCurrentMonthPeriod } from '../../modules/core/src/utils/monthPeriod';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -336,11 +337,11 @@ export function createProductionStageAdapters(
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
       const scope = await currentRunArticles(options.db, context.runId);
+      const reportingMonth = getCurrentMonthPeriod(scope?.extractedAt.gte);
       const eligibleArticles = scope
         ? await options.db.article.findMany({
           where: {
             ...scope,
-            articleAnalysisAttempts: { none: {} },
             topicArticles: {
               some: {
                 topic: {
@@ -350,20 +351,20 @@ export function createProductionStageAdapters(
               },
             },
           },
-          orderBy: { extractedAt: 'desc' },
-          take: context.limits.maxAnalysisArticles,
+          orderBy: [{ extractedAt: 'desc' }, { id: 'asc' }],
+          take: context.limits.maxAnalysisArticles + 1,
         })
         : [];
-      const selectedIds = eligibleArticles.map((article) => article.id);
+      const backlogRemaining = eligibleArticles.length > context.limits.maxAnalysisArticles;
+      const selectedIds = eligibleArticles.slice(0, context.limits.maxAnalysisArticles).map(({ id }) => id);
       const allocated = selectedIds.map((id) => ({
         id,
         kind: 'article' as const,
         pool: 'priority' as const,
         score: 0,
       }));
-      const provider = selectedIds.length > 0
-        ? createProductionLlmProvider(options, context.runId, context.stage)
-        : options.llmProvider;
+      let provider = options.llmProvider;
+      let recoveredAttempts = 0;
       let stored = 0;
       let skipped = 0;
       let noQuestionMatch = 0;
@@ -375,6 +376,7 @@ export function createProductionStageAdapters(
           where: { id: articleId },
           include: {
             topicArticles: { include: { topic: true } },
+            articleAnalysisAttempts: { where: { month: reportingMonth }, select: { questionId: true, month: true } },
           },
         });
         if (!article) {
@@ -386,6 +388,7 @@ export function createProductionStageAdapters(
           .map((link) => link.topicId);
         const questions = await options.db.question.findMany({
           where: { topicId: { in: topicIds }, isActive: true },
+          orderBy: { id: 'asc' },
           include: { topic: true },
         });
         const matches = await matchArticleToQuestions(article, questions, {
@@ -394,17 +397,26 @@ export function createProductionStageAdapters(
         const cappedQuestions = matches
           .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
           .map((match) => match.question);
-        if (cappedQuestions.length === 0) noQuestionMatch += 1;
-        if (!provider || cappedQuestions.length === 0) {
-          skipped += 1;
-          continue;
+        // A worker may have saved attempts before losing its stage checkpoint.
+        // Keep those articles inside the cap and never pay for a saved pair again.
+        const prior = article.articleAnalysisAttempts;
+        recoveredAttempts += prior.length;
+        const completed = new Set(prior.map(({ questionId }) => questionId));
+        const pending = cappedQuestions
+          .filter(({ id }) => !completed.has(id))
+          .slice(0, Math.max(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE - prior.length));
+        if (cappedQuestions.length === 0 && prior.length === 0) noQuestionMatch += 1;
+        const results = [...prior];
+        if (pending.length > 0) {
+          provider ??= createProductionLlmProvider(options, context.runId, context.stage);
+          results.push(...await classifyArticleStances(
+            article,
+            pending,
+            provider,
+            { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
+            reportingMonth,
+          ));
         }
-        const results = await classifyArticleStances(
-          article,
-          cappedQuestions,
-          provider,
-          { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
-        );
         // A low-confidence Unclear response is an audit attempt only.
         // Count the persisted links for these exact article/question/month tuples.
         classificationAttempts += results.length;
@@ -426,21 +438,22 @@ export function createProductionStageAdapters(
       const metrics = poolMetrics(allocated, selectedIds);
       return {
         kind: 'completed',
-        cursor: { affectedQuestionIds: [...affectedQuestionIds] },
+        cursor: { affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString() },
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
           noQuestionMatch,
           classificationAttempts,
+          recoveredAttempts,
           unlinkedAttempts: classificationAttempts - stored,
           stored,
           skipped,
           processed: stored,
           mutated: stored > 0,
           affectedQuestionIds: [...affectedQuestionIds],
-          backlogRemaining: eligibleArticles.length === context.limits.maxAnalysisArticles,
+          backlogRemaining,
         },
-        backlogRemaining: eligibleArticles.length === context.limits.maxAnalysisArticles,
+        backlogRemaining,
       };
     },
   };
@@ -454,14 +467,17 @@ export function createProductionStageAdapters(
           stage: 'stance_classification',
         },
       });
-      const cursor = classification?.cursor as { affectedQuestionIds?: string[] } | null;
+      const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string } | null;
       const metrics = classification?.metrics as { affectedQuestionIds?: string[] } | null;
       const questionIds = cursor?.affectedQuestionIds
         ?? metrics?.affectedQuestionIds
         ?? [];
       const verdicts = questionIds.length > 0
-        ? await calculateAndStoreVerdicts(questionIds)
+        ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)
         : [];
+      if (verdicts.length !== questionIds.length) {
+        throw new Error('Incomplete verdict recalculation');
+      }
       await context.heartbeat();
       return {
         kind: 'completed',
