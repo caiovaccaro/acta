@@ -264,3 +264,6 @@ jobs:
 
       - name: Run fresh RSS and Tavily extraction integration verification
         run: npm run test:p1-25:integration
+
+      - name: Verify weekly editorial cycle
+        run: npm run test:weekly-editorial

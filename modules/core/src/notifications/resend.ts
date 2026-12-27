@@ -7,6 +7,7 @@ export interface ResendClientConfig {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   endpoint?: string;
+  idempotencyKey?: string;
 }
 
 export interface ResendSendResult {
@@ -65,6 +66,7 @@ export async function sendResendEmail(
       headers: {
         authorization: `Bearer ${config.apiKey}`,
         'content-type': 'application/json',
+        ...(config.idempotencyKey ? { 'Idempotency-Key': config.idempotencyKey } : {}),
       },
       signal: controller.signal,
       body: JSON.stringify({

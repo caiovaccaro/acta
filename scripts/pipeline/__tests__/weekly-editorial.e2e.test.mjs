@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { prisma } from '../../../modules/db/src/index.ts';
+import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
+import { getCurrentVerdict } from '../../../apps/api/src/services/verdictsService.ts';
+import { createProductionStageAdapters } from '../productionAdapters.ts';
+import { deliverEditorialMail, weekKey } from '../editorialMail.ts';
+import { startFixtureServer } from './fixtureServer.mjs';
+
+test('one digest, approval with empty feeds, verified results and safe retries', {
+  skip: process.env.RUN_WEEKLY_EDITORIAL_TEST !== '1',
+}, async (t) => {
+  assert.match(new URL(process.env.DATABASE_URL).pathname, /^\/actaweekly_[0-9]+$/);
+  const fixture = await startFixtureServer();
+  t.after(async () => { await fixture.close(); await prisma.$disconnect(); });
+  const outlet = await prisma.outlet.create({ data: {
+    name: 'Weekly fixture', ideology: 'Center', rssFeeds: [{ url: fixture.baseUrl + '/feed.xml' }],
+  } });
+  const env = {
+    ACTA_WEEKLY_EDITORIAL: '1', DATABASE_URL: process.env.DATABASE_URL,
+    ACTA_PUBLIC_URL: 'https://example.invalid', ACTA_ADMIN_URL: 'https://example.invalid/admin/topics',
+    RESEND_API_KEY: 'fixture', PIPELINE_EMAIL_FROM: 'fixture', PIPELINE_EMAIL_TO: 'fixture',
+  };
+  const mail = new Map();
+  let timeout = true;
+  let visible = false;
+  const transport = async (url, init) => {
+    if (init.method !== 'POST') {
+      if (!visible) return new Response('', { status: 404 });
+      return Response.json(await getCurrentVerdict(new URL(url).pathname.split('/')[3]));
+    }
+    const key = init.headers['Idempotency-Key'];
+    assert.ok(key);
+    if (mail.has(key)) assert.equal(mail.get(key), init.body);
+    mail.set(key, init.body);
+    if (timeout) { timeout = false; throw new Error('lost response after acceptance'); }
+    return Response.json({ id: 'accepted-' + key });
+  };
+  const names = ['Fixture climate policy', 'Renewable energy', 'Water use'];
+  const checks = ['Public Clarity', 'Alignment with Real Debate', 'Simplicity Without Bias',
+    'Anchoring in Current News', 'Explicit Objective', 'Clear Binary Nature', 'Answerable with Evidence'];
+  let paid = 0;
+  const provider = {
+    discoverTopicsFromArticles: async (articles) => ({ topics: names.map((name, i) => ({
+      name, confidence: 0.95, description: name, articleIds: [articles[i].id],
+    })) }),
+    discoverQuestionsFromArticles: async ({ articles }) => ({ questions: [{
+      questionText: 'Does fixture climate policy work?', confidence: 0.95, articleIds: [articles[0].id],
+    }] }),
+    validateQuestion: async () => ({ isValid: true, overallConfidence: 0.9,
+      checks: checks.map((name) => ({ name, passed: true, confidence: 0.9 })) }),
+    batchClassifyStances: async ({ items }) => {
+      paid += items.length;
+      return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
+    },
+  };
+  const run = async (interrupt = false) => {
+    const adapters = createProductionStageAdapters({ db: prisma, env, llmProvider: provider });
+    adapters.tavily_trends.run = async ({ runId }) => {
+      if (await prisma.trendSignal.count()) return { kind: "completed", metrics: { degraded: "quota" } };
+      await prisma.trendSignal.create({ data: {
+        pipelineRunId: runId, query: 'fixture', title: names[0], domain: '127.0.0.1',
+        url: fixture.baseUrl + '/article-0',
+      } });
+      return { kind: 'completed' };
+    };
+    if (interrupt) adapters.verdict_recalculation.run = async () => { throw new Error('fixture verdict interruption'); };
+    const { summary } = await runPipelineSlice({
+      argv: ['--max-runtime-minutes=285', '--trigger=scheduled', '--max-new-articles=4', '--max-analysis-articles=4'],
+      db: prisma, env: { ...env, PIPELINE_EMAIL_DISABLED: '1' }, adapters,
+    });
+    if (interrupt) assert.notEqual(summary.status, 'completed');
+    else assert.equal(summary.status, 'completed', summary.errorMessage);
+    return Object.fromEntries(summary.stages.map(({ stage, metrics }) => [stage, metrics]));
+  };
+  const first = await run();
+  assert.equal(first.topic_discovery.discovered, 3);
+  assert.equal(await prisma.question.count(), 0);
+  const send = (time) => deliverEditorialMail(prisma, env, new Date(time), transport);
+  await assert.rejects(send('2026-12-21T10:00Z'), /not confirmed/);
+  await Promise.all([send('2026-12-21T10:03Z'), send('2026-12-21T10:03Z')]);
+  assert.equal(mail.size, 1);
+  for (const name of names) assert.ok([...mail.values()][0].includes(name));
+  await prisma.outlet.update({ where: { id: outlet.id }, data: { rssFeeds: [] } });
+  await prisma.topic.update({ where: { name: names[0] }, data: { moderationStatus: 'approved' } });
+  await prisma.topic.update({ where: { name: names[1] }, data: { moderationStatus: 'rejected' } });
+  const second = await run(true);
+  assert.equal(second.article_extraction.claimed, 0);
+  assert.equal(second.question_discovery.discovered, 1);
+  assert.equal(second.question_validation.validated, 1);
+  assert.equal(second.stance_classification.stored, 1);
+  assert.equal(await prisma.verdict.count(), 0);
+  await send('2026-12-22T11:00Z');
+  assert.equal(mail.size, 1);
+  const recovered = await run();
+  assert.equal(recovered.verdict_recalculation.recalculated, 1);
+  assert.equal(paid, 1);
+  await send('2026-12-22T12:00Z');
+  assert.equal(mail.size, 1);
+  visible = true;
+  await Promise.all([send('2026-12-22T12:04Z'), send('2026-12-22T12:04Z')]);
+  assert.equal(mail.size, 2);
+  assert.match([...mail.values()][1], /Does fixture climate policy work/);
+  assert.equal(await prisma.question.count(), 1);
+  await run();
+  await send('2026-12-23T12:00Z');
+  assert.equal(paid, 1);
+  assert.equal(mail.size, 2);
+  await send('2026-12-28T12:00Z');
+  assert.equal(mail.size, 3);
+  await prisma.topic.update({ where: { name: names[2] }, data: { moderationStatus: 'approved' } });
+  let attempts = 0;
+  provider.discoverQuestionsFromArticles = async ({ articles }) => {
+    attempts++;
+    return { questions: [{ questionText: 'Is water use rising?', confidence: 0.95, articleIds: [articles[0].id] }] };
+  };
+  provider.validateQuestion = async () => ({ isValid: true, overallConfidence: 0.99, checks: [] });
+  const invalid = await run();
+  assert.equal(invalid.question_validation.validated, 0);
+  await run();
+  assert.equal(attempts, 1);
+  await send('2026-12-29T12:00Z');
+  assert.equal(mail.size, 3);
+  assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
+  assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 3);
+});
+
+test('weekly key changes at UTC Monday across year boundaries', () => {
+  assert.equal(weekKey(new Date('2027-01-03T23:59:59Z')), 'weekly/2026-12-28');
+  assert.equal(weekKey(new Date('2027-01-04T00:00:00Z')), 'weekly/2027-01-04');
+});

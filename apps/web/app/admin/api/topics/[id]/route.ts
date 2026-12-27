@@ -55,7 +55,7 @@ export async function PUT(
         safetyNoteRequired: safetyNoteRequired ?? false,
         isFeatured: isFeatured ?? undefined,
         featuredOrder: featuredOrder ?? undefined,
-        moderationStatus: moderationStatus || 'approved',
+        moderationStatus: moderationStatus ?? undefined,
       },
     });
 

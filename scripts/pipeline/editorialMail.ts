@@ -1,0 +1,102 @@
+import type { PrismaClient } from '@prisma/client';
+import { resolveNotificationConfig, sendResendEmail } from '../../modules/core/src/notifications/resend';
+import { pendingBatches } from './editorialCycle';
+
+export function weekKey(now: Date) {
+  const monday = new Date(now);
+  monday.setUTCDate(now.getUTCDate() - (now.getUTCDay() + 6) % 7);
+  return 'weekly/' + monday.toISOString().slice(0, 10);
+}
+
+export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
+  fetchImpl: typeof fetch = fetch) {
+  const config = resolveNotificationConfig(env);
+  if (config.disabled) return;
+  if (config.missing || !env.ACTA_PUBLIC_URL || !env.ACTA_ADMIN_URL) throw new Error('Editorial mail configuration missing');
+  const base = new URL(config.publicUrl);
+  const send = async (key: string, topicIds: string[], subject: string, body: string) => {
+    // Persist the exact payload before attempting delivery. An ambiguous
+    // timeout must reuse the same body and provider key on the next slice.
+    await db.editorialMail.createMany({
+      data: [{ key, subject, body, topicIds, createdAt: now }], skipDuplicates: true,
+    });
+    const row = await db.editorialMail.findUniqueOrThrow({ where: { key } });
+    if (row.acceptedAt) return;
+    if (now.getTime() - row.createdAt.getTime() >= 23 * 3600_000) {
+      throw new Error('Ambiguous mail delivery needs reconciliation before replay');
+    }
+    const lock = await db.editorialMail.updateMany({
+      where: { key, acceptedAt: null, OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(+now - 120_000) } }] },
+      data: { claimedAt: now },
+    });
+    if (!lock.count) return;
+    const result = await sendResendEmail({
+      kind: key.startsWith('weekly/') ? 'moderation_digest' : 'success', subject: row.subject, text: row.body,
+    }, { ...config, fetchImpl, idempotencyKey: key });
+    if (!result.ok || !result.providerMessageId) throw new Error('Editorial mail not confirmed');
+    await db.editorialMail.update({ where: { key }, data: { acceptedAt: now, providerMessageId: result.providerMessageId } });
+  };
+
+  const batches = await pendingBatches(db);
+  const week = weekKey(now);
+  if (!(await db.editorialMail.findUnique({ where: { key: week } }))?.acceptedAt) {
+    const topics = await db.topic.findMany({
+      where: { moderationStatus: 'pending' }, orderBy: { id: 'asc' },
+      include: { topicArticles: { include: { article: { select: { url: true, outletId: true } } } } },
+    });
+    const lines = topics.map((topic) => {
+      const articles = topic.topicArticles.map(({ article }) => article);
+      const outlets = new Set(articles.map(({ outletId }) => outletId));
+      const links = articles.slice(0, 3).map(({ url }) => {
+        const link = new URL(url);
+        return ['http:', 'https:'].includes(link.protocol) ? link.origin + link.pathname : '';
+      });
+      return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
+    });
+    await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
+      [`${topics.length} topics awaiting review`, ...lines,
+        ...batches.map(({ name }) => 'Approved, awaiting verified results: ' + name),
+        'Review topics: ' + config.adminUrl].join('\n\n'));
+  }
+
+  for (const batch of new Set(batches.map(({ editorialBatchId }) => editorialBatchId))) {
+    const topics = batches.filter(({ editorialBatchId }) => editorialBatchId === batch);
+    const sections: string[] = [];
+    for (const topic of topics) {
+      const questions = await db.question.findMany({
+        where: { topicId: topic.id, topic: { moderationStatus: 'approved' }, isActive: true, validationStatus: 'validated' },
+        include: { verdicts: { orderBy: { month: 'desc' }, take: 1 } },
+      });
+      const lines: string[] = [];
+      for (const question of questions) {
+        const verdict = question.verdicts[0];
+        if (!verdict) continue;
+        const evidence = await db.articleStance.findMany({
+          where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
+            article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },
+          select: { matchedAt: true, article: { select: { outletId: true, url: true } } },
+        });
+        if (!evidence.length || evidence.some(({ matchedAt }) => matchedAt > verdict.calculatedAt)) continue;
+        const response = await fetchImpl(new URL('/api/verdicts/' + question.id + '/current', base), {
+          signal: AbortSignal.timeout(8000), redirect: 'error',
+        });
+        if (!response.ok) continue;
+        const card = await response.json();
+        if (card.id !== verdict.id || card.questionId !== question.id || card.month !== verdict.month.toISOString()
+          || card.verdictLabel !== verdict.verdictLabel || card.articleCount !== evidence.length || card.outletCount !== new Set(evidence.map(({ article }) => article.outletId)).size) continue;
+        lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
+          `${card.articleCount} articles from ${card.outletCount} outlets`,
+          new URL('/questions/' + question.id, base).href,
+          ...evidence.slice(0, 3).map(({ article }) => {
+            const link = new URL(article.url);
+            return link.origin + link.pathname;
+          })].join('\n'));
+      }
+      if (!lines.length) break;
+      sections.push([topic.name, ...lines].join('\n\n'));
+    }
+    if (sections.length === topics.length) {
+      await send('results/' + batch, topics.map(({ id }) => id), 'Acta results for approved topics', sections.join('\n\n'));
+    }
+  }
+}
