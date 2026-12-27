@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-272",
+  "changeId": "p1-28-topic-consolidation",
+  "openSpecCommand": "npx openspec validate p1-28-topic-consolidation --strict --no-interactive",
+  "tests": {
+    "unit": "node --import tsx --test scripts/pipeline/__tests__/editorial-exclusions.test.mjs scripts/pipeline/__tests__/topic-consolidation.test.mjs",
+    "integration": "npm run test:p1-25:integration",
+    "e2e": "npm run test:weekly-editorial && npm run test:p1-01:e2e",
+    "regression": "npm test"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-28-topic-consolidation/specs/topic-consolidation/spec.md"
+  ],
+  "evidenceFiles": [
+    "apps/api/src/services/topicsService.ts",
+    "apps/crawler/src/rss/currentRssUrls.js",
+    "modules/core/src/__tests__/llm/openaiProvider.test.ts",
+    "modules/core/src/analysis/topicDiscovery.ts",
+    "modules/core/src/llm/provider.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "modules/core/src/llm/types.ts",
+    "modules/db/src/repositories/topicRepository.ts",
+    "openspec/changes/p1-28-topic-consolidation/design.md",
+    "openspec/changes/p1-28-topic-consolidation/proposal.md",
+    "openspec/changes/p1-28-topic-consolidation/specs/topic-consolidation/spec.md",
+    "openspec/changes/p1-28-topic-consolidation/tasks.md",
+    "scripts/pipeline/__tests__/editorial-exclusions.test.mjs",
+    "scripts/pipeline/__tests__/topic-consolidation.test.mjs",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/productionAdapters.ts",
+    "openspec/changes/p1-28-topic-consolidation/verification.json"
+  ],
+  "trackedPaths": [
+    "apps/api/src/services/topicsService.ts",
+    "apps/crawler/src/rss/currentRssUrls.js",
+    "modules/core/src/__tests__/llm/openaiProvider.test.ts",
+    "modules/core/src/analysis/topicDiscovery.ts",
+    "modules/core/src/llm/provider.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "modules/core/src/llm/types.ts",
+    "modules/db/src/repositories/topicRepository.ts",
+    "openspec/changes/p1-28-topic-consolidation/design.md",
+    "openspec/changes/p1-28-topic-consolidation/proposal.md",
+    "openspec/changes/p1-28-topic-consolidation/specs/topic-consolidation/spec.md",
+    "openspec/changes/p1-28-topic-consolidation/tasks.md",
+    "scripts/pipeline/__tests__/editorial-exclusions.test.mjs",
+    "scripts/pipeline/__tests__/topic-consolidation.test.mjs",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/productionAdapters.ts",
+    "openspec/changes/p1-28-topic-consolidation/verification.json"
+  ],
+  "reportPath": "governance-reports/CAI-272.json"
+}

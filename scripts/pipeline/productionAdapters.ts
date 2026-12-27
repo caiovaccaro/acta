@@ -1,3 +1,4 @@
+import { excludedCategory } from '../../modules/core/src/analysis/editorialExclusions';
 import { installEditorialStages, pendingBatches } from './editorialCycle';
 import type { PrismaClient } from '@prisma/client';
 import type { LLMProvider } from '../../modules/core/src/llm/provider';
@@ -342,7 +343,7 @@ export function createProductionStageAdapters(
       const topics = await options.db.topic.findMany({
         where: { moderationStatus: 'approved' },
       });
-      const result = await processArticlesForTopics(articles, topics);
+      const result = await processArticlesForTopics(weekly ? articles.filter((article) => !excludedCategory(article.title)) : articles, topics);
       await context.heartbeat();
       return {
         kind: 'completed',

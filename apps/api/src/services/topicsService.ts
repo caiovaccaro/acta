@@ -189,7 +189,7 @@ export async function getAllTopics(
  * Get topic by ID with questions
  */
 export async function getTopicById(id: string): Promise<TopicDetailDTO | null> {
-  const topic = await findTopicById(id);
+  const topic = await findTopicById(id, true);
   if (!topic) return null;
 
   const questions = await findQuestionsByTopicId(topic.id, false);
@@ -376,7 +376,7 @@ export async function getTopicById(id: string): Promise<TopicDetailDTO | null> {
 export async function getTopicVerdict(
   topicId: string
 ): Promise<VerdictCardDTO | null> {
-  const topic = await findTopicById(topicId);
+  const topic = await findTopicById(topicId, true);
   if (!topic) return null;
 
   const activeQuestions = await findQuestionsByTopicId(topic.id, false);

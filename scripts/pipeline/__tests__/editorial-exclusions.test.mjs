@@ -3,17 +3,17 @@ import { test } from 'node:test';
 import { discoverTopics, topicExclusion } from '../../../modules/core/src/analysis/topicDiscovery.ts';
 
 test('excluded headlines never enter discovery or contribute evidence to eligible topics', async () => {
-  const articles = ['Police arrest suspect', 'NBA playoffs', 'Acidente aéreo', 'Climate policy']
+  const articles = ['Police arrest suspect', 'NBA playoffs', 'Acidente aéreo', 'Climate policy', 'Emissions policy']
     .map((title, index) => ({ title, id: String(index), textContent: 'fixture' }));
   const provider = { discoverTopicsFromArticles: async (items) => {
     assert.deepEqual(items, articles.slice(3));
     return { topics: ['Football', 'Plane crash', 'Gaza war', 'New rules', 'Carbon tax'].map((name) => ({
-      name, description: name === 'New rules' ? 'Organized crime' : '', confidence: 1, articleIds: ['0', '3'],
+      name, description: name === 'New rules' ? 'Organized crime' : '', confidence: 1, recurring: true, articleIds: ['0', '3', '4'],
     })) };
   } };
   const result = await discoverTopics(articles, [{ name: 'Israel Gaza War', moderationStatus: 'rejected' }],
     provider, { maxTopics: 1 });
-  assert.deepEqual(result.map(({ name, articleIds }) => [name, articleIds]), [['Carbon tax', ['3']]]);
+  assert.deepEqual(result.map(({ name, articleIds }) => [name, articleIds]), [['Carbon tax', ['3', '4']]]);
   assert.deepEqual(await discoverTopics(articles.slice(0, 3), [], provider), []);
 });
 

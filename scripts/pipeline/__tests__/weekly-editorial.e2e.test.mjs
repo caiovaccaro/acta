@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
+import { findTopicById, convergeTopics } from '../../../modules/db/src/repositories/topicRepository.ts';
 import { loadSoakReport } from '../../../modules/db/src/pipeline/soak.ts';
 import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
 import { getCurrentVerdict } from '../../../apps/api/src/services/verdictsService.ts';
@@ -41,10 +42,24 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const checks = ['Public Clarity', 'Alignment with Real Debate', 'Simplicity Without Bias',
     'Anchoring in Current News', 'Explicit Objective', 'Clear Binary Nature', 'Answerable with Evidence'];
   let paid = 0;
+  const existing = await prisma.topic.create({ data: { name: 'Energy policy', moderationStatus: 'approved' } });
+  const legacy = await prisma.topic.create({ data: { name: 'Energy sector', discoveredFromArticles: ['legacy-evidence'] } });
+  await convergeTopics({ targetTopicId: existing.id, sourceTopicIds: [legacy.id] });
+  assert.equal(await findTopicById(legacy.id), null);
+  const resolved = await findTopicById(legacy.id, true);
+  assert.equal(resolved.id, existing.id);
+  assert.ok(resolved.discoveredFromArticles.includes('legacy-evidence'));
   const provider = {
-    discoverTopicsFromArticles: async (articles) => ({ topics: names.map((name, i) => ({
-      name, confidence: 0.95, description: name, articleIds: [articles[i].id],
-    })) }),
+    discoverTopicsFromArticles: async (articles, catalog) => {
+      assert.ok(catalog.includes(existing.name));
+      return { topics: [
+        { name: 'Local utility vote', catalogName: existing.name, confidence: 0.9, articleIds: [articles[0].id] },
+        ...names.map((name, i) => ({
+          name, recurring: true, confidence: 0.95, description: name,
+          articleIds: [articles[i].id, articles[(i + 1) % articles.length].id],
+        })),
+      ] };
+    },
     discoverQuestionsFromArticles: async ({ articles }) => ({ questions: [{
       questionText: 'Does fixture climate policy work?', confidence: 0.95, articleIds: [articles[0].id],
     }] }),
@@ -76,6 +91,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   };
   const first = await run();
   assert.equal(first.topic_discovery.discovered, 3);
+  assert.equal(await prisma.topicArticle.count({ where: { topicId: existing.id } }), 1);
   assert.equal(await prisma.question.count(), 0);
   const hidden = ['Robbery investigation', 'Football championship', 'Fatal bus crash', 'The Gaza War'];
   await prisma.topic.createMany({ data: [
@@ -98,13 +114,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(second.article_extraction.claimed, 0);
   assert.equal(second.question_discovery.discovered, 1);
   assert.equal(second.question_validation.validated, 1);
-  assert.equal(second.stance_classification.stored, 1);
+  assert.equal(second.stance_classification.stored, 2);
   assert.equal(await prisma.verdict.count(), 0);
   await send('2026-12-22T11:00Z');
   assert.equal(mail.size, 1);
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
-  assert.equal(paid, 1);
+  assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 1);
   visible = true;
@@ -116,7 +132,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(await prisma.question.count(), 1);
   await run();
   await send('2026-12-23T12:00Z');
-  assert.equal(paid, 1);
+  assert.equal(paid, 2);
   assert.equal(mail.size, 2);
   await send('2026-12-28T12:00Z');
   assert.equal(mail.size, 3);

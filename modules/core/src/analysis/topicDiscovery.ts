@@ -27,18 +27,54 @@ export async function discoverTopics(
   const eligible = articles.filter(({ title }) => !excludedCategory(title));
   if (!eligible.length) return [];
 
-  const ids = new Set(eligible.map(({ id }) => id));
+  const titles = new Map(eligible.map(({ id, title }) => [id, title.trim().toLowerCase()]));
   const rejected = existingTopics.filter((topic) => topic.moderationStatus === 'rejected');
-  const result: TopicDiscoveryResult = await llmProvider.discoverTopicsFromArticles(eligible);
-  const filtered = (result.topics || []).filter(
-    (t) => (t.name?.trim()?.length ?? 0) > 0 && (t.confidence ?? 0) >= confidenceThreshold
-      && !topicExclusion(t, rejected)
-  ).map((topic) => ({
-    ...topic, articleIds: (topic.articleIds ?? []).filter((id) => ids.has(id)),
-  })).filter((topic) => topic.articleIds.length > 0);
-
-  const deduped = deduplicateTopics(filtered, existingTopics, config);
-  return deduped.slice(0, maxTopics);
+  const catalog = existingTopics.filter((t) => t.moderationStatus !== 'rejected' && !topicExclusion(t, rejected))
+    .sort((a, b) => a.moderationStatus.localeCompare(b.moderationStatus) || a.name.localeCompare(b.name));
+  const targets = new Map(catalog.map((topic) => [topic.name, topic]));
+  const aliases = new Map<string, Topic>();
+  for (const topic of catalog) {
+    if (!Array.isArray(topic.discoveredFromArticles)) continue;
+    for (const record of topic.discoveredFromArticles) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)
+        || record.type !== 'convergence' || !Array.isArray(record.sourceTopics)) continue;
+      for (const source of record.sourceTopics) {
+        if (source && typeof source === 'object' && !Array.isArray(source) && typeof source.name === 'string') {
+          aliases.set(normalizeTopicName(source.name), topic);
+        }
+      }
+    }
+  }
+  const result: TopicDiscoveryResult = await llmProvider.discoverTopicsFromArticles(eligible, Array.from(targets.keys()));
+  const assigned = new Map<string, DiscoveredTopic>();
+  const proposals: DiscoveredTopic[] = [];
+  for (const candidate of result.topics ?? []) {
+    if (!candidate.name?.trim() || !(candidate.confidence >= confidenceThreshold)
+      || topicExclusion(candidate, rejected)) continue;
+    const articleIds = Array.from(new Set(candidate.articleIds.filter((id) => titles.has(id))));
+    if (!articleIds.length) continue;
+    const explicit = candidate.catalogName != null;
+    const target = explicit ? targets.get(candidate.catalogName!)
+      : targets.get(candidate.name) ?? aliases.get(normalizeTopicName(candidate.name)) ?? matchDiscoveredTopic(candidate, catalog, {
+        tokenOverlapThreshold: config.tokenOverlapThreshold ?? 0.7,
+        fuzzyThreshold: config.fuzzyThreshold ?? 0.88,
+      })?.topic;
+    if (explicit && !target) continue;
+    const prior = target ? assigned.get(target.id) : matchDiscoveredTopic(candidate, proposals, {
+      tokenOverlapThreshold: 0.7, fuzzyThreshold: 0.88,
+    })?.topic;
+    if (prior) {
+      prior.articleIds = Array.from(new Set([...prior.articleIds, ...articleIds]));
+      prior.confidence = Math.max(prior.confidence, candidate.confidence);
+    } else if (target) {
+      assigned.set(target.id, { ...candidate, name: target.name, matchedTopicId: target.id, articleIds });
+    } else if (candidate.recurring === true) {
+      proposals.push({ ...candidate, matchedTopicId: undefined, articleIds });
+    }
+  }
+  // Existing assignments do not consume the new-topic allowance.
+  const supported = proposals.filter((p) => new Set(p.articleIds.map((id) => titles.get(id))).size >= 2);
+  return [...Array.from(assigned.values()), ...supported.slice(0, maxTopics)];
 }
 
 export function deduplicateTopics(
