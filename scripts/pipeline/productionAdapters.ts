@@ -268,6 +268,9 @@ export function createProductionStageAdapters(
       }
 
       const metrics = poolMetrics(allocatedItems, claimedIds);
+      const claimsInProgress = await options.db.crawlRequest.count({
+        where: { status: 'in_progress', id: { in: claimedIds } },
+      });
       const pending = currentIds.size === 0
         ? 0
         : await options.db.crawlRequest.count({
@@ -278,6 +281,7 @@ export function createProductionStageAdapters(
         metrics: {
           ...metrics,
           claimed: claimedIds.length,
+          claimsInProgress,
           extracted: stored,
           stored,
           failed,
@@ -354,6 +358,7 @@ export function createProductionStageAdapters(
         : options.llmProvider;
       let stored = 0;
       let skipped = 0;
+      let noQuestionMatch = 0;
       const affectedQuestionIds = new Set<string>();
 
       for (const articleId of selectedIds) {
@@ -380,6 +385,7 @@ export function createProductionStageAdapters(
         const cappedQuestions = matches
           .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
           .map((match) => match.question);
+        if (cappedQuestions.length === 0) noQuestionMatch += 1;
         if (!provider || cappedQuestions.length === 0) {
           skipped += 1;
           continue;
@@ -408,6 +414,7 @@ export function createProductionStageAdapters(
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
+          noQuestionMatch,
           stored,
           skipped,
           processed: stored,

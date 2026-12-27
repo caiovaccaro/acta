@@ -60,6 +60,12 @@ export async function processAndSaveArticle(
             articleData.title = rssTitle;
         }
         
+        // Some publishers serve a missing-page template with an HTTP 200 response.
+        const title = articleData.title?.trim() ?? '';
+        if (/^(?:(?:error\s+)?404(?:\s*[:–—-]?\s*(?:page\s+)?not found)?|page not found)(?:\s+[|–—-]\s+.+)?$/i.test(title)) {
+            throw new Error('Article response is a missing-page template');
+        }
+
         // Validate required fields
         if (!articleData.title || !articleData.textContent) {
             const errorDetails = {

@@ -133,6 +133,8 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     assert.deepEqual(metrics('rss_refresh').currentCrawlIds, [rss.id]);
     assert.deepEqual(metrics('tavily_priority').currentCrawlIds, [tavily.id]);
     assert.deepEqual(metrics('article_extraction').claimedIds.toSorted(), [rss.id, tavily.id].sort());
+    assert.equal(metrics('article_extraction').claimsInProgress, 0);
+    assert.equal(metrics('stance_classification').noQuestionMatch, 0);
     assert.equal(metrics('topic_matching').matched, 2);
     const scored = await prisma.articleStance.findMany({
       where: { questionId }, include: { article: true },
@@ -184,5 +186,21 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       if (second) await prisma.outlet.delete({ where: { id: second.id } });
       await other.close();
     }
+  });
+
+  it('rejects HTTP and soft 404 pages without storing articles or leaving open claims', async () => {
+    const { extractClaimedCrawlRequests } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const claims = await prisma.crawlRequest.createManyAndReturn({
+      data: ['missing', 'soft-missing'].map((path) => ({
+        outletId, url: fixture.baseUrl + '/' + path, status: 'in_progress', attempts: 3,
+      })),
+    });
+    const ids = claims.map(({ id }) => id);
+    const result = await extractClaimedCrawlRequests(ids);
+    assert.equal(result.extracted, 0);
+    assert.equal(result.failed, 2);
+    assert.equal(await prisma.article.count({ where: { crawlRequestId: { in: ids } } }), 0);
+    const soft = await prisma.crawlRequest.findUniqueOrThrow({ where: { url: fixture.baseUrl + '/soft-missing' } });
+    assert.match(soft.errorMessage, /missing-page template/);
   });
 });

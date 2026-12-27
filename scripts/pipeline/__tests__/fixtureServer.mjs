@@ -34,6 +34,16 @@ export async function startFixtureServer() {
       return;
     }
 
+    if (request.url === '/missing' || request.url === '/soft-missing') {
+      const soft = request.url === '/soft-missing';
+      const title = soft ? '404 Not Found' : 'Unavailable story';
+      response.writeHead(soft ? 200 : 404, { 'content-type': 'text/html' });
+      response.end(`<html><head><title>${title}</title></head><body><article>
+        <h1>${title}</h1><p>${'The requested article is unavailable. Try the site navigation. '.repeat(10)}</p>
+        </article></body></html>`);
+      return;
+    }
+
     if (request.url?.startsWith('/article-')) {
       const index = request.url.split('-').at(-1);
       response.writeHead(200, { 'content-type': 'text/html' });
