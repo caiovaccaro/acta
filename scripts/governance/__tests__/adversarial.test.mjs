@@ -93,6 +93,28 @@ test('contradictions fail closed and preserve only validated fields in the job s
   );
 });
 
+test('a contradictory pass rejects the provider response and redacts diagnostic secrets', async (t) => {
+  const key = 'fixture-only-sentinel-68';
+  const previous = process.env.REVIEW_TEST_SECRET;
+  process.env.REVIEW_TEST_SECRET = key;
+  t.after(() => {
+    if (previous === undefined) delete process.env.REVIEW_TEST_SECRET;
+    else process.env.REVIEW_TEST_SECRET = previous;
+  });
+  await assert.rejects(requestAdversarialReview({
+    apiKey: 'fixture-key', prompt: 'fixture',
+    fetchImpl: responseFor(JSON.stringify({
+      verdict: 'pass',
+      findings: [{ severity: 'blocking', title: 'Unexpected pass', evidence: key, requiredFix: 'Reject' }],
+    })),
+  }), (error) => {
+    assert.match(error.message, /contradictory/);
+    assert.ok(error.details.reviewSummary.includes('[REDACTED]'));
+    assert.ok(!error.details.reviewSummary.includes(key));
+    return true;
+  });
+});
+
 test('invalid findings and a failure without evidence cannot pass', () => {
   assert.throws(() => parseReview('null'), /invalid review shape/);
   assert.throws(() => parseReview('{"verdict":"pass","findings":[{}]}'), /invalid finding/);

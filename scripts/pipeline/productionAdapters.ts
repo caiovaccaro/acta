@@ -30,7 +30,7 @@ import {
   MAX_RETRY_ATTEMPTS,
 } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { normalizeUrl } from '../../modules/db/src/utils/urlNormalizer';
-import { insertFreshCrawls } from '../../apps/crawler/src/rss/currentRssUrls.js';
+import { insertFreshCrawls, validCrawlUrl } from '../../apps/crawler/src/rss/currentRssUrls.js';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -55,6 +55,9 @@ function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'cur
 }
 
 async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
+  const run = await db.pipelineRun.findUniqueOrThrow({
+    where: { id: runId }, select: { createdAt: true },
+  });
   const stages = await db.pipelineStageRun.findMany({
     where: {
       pipelineRunId: runId,
@@ -70,7 +73,12 @@ async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<
       ids.add(id);
     }
   }
-  return ids;
+  // A stale checkpoint cannot authorize a pending row from an earlier run.
+  const current = await db.crawlRequest.findMany({
+    where: { id: { in: [...ids] }, createdAt: { gte: run.createdAt } },
+    select: { id: true, url: true },
+  });
+  return new Set(current.filter(({ url }) => validCrawlUrl(url)).map(({ id }) => id));
 }
 
 async function currentRunArticles(db: PrismaClient, runId: string) {
@@ -261,13 +269,16 @@ export function createProductionStageAdapters(
         }
         claimedIds.push(...batchIds);
         allocatedItems.push(...allocated);
-        const extraction = await helpers.extractClaimedCrawlRequests(batchIds);
+        const extraction = await helpers.extractClaimedCrawlRequests(batchIds, currentIds);
         stored += extraction.extracted;
         failed += extraction.failed;
         await context.heartbeat();
       }
 
       const metrics = poolMetrics(allocatedItems, claimedIds);
+      const claimsInProgress = await options.db.crawlRequest.count({
+        where: { status: 'in_progress', id: { in: claimedIds } },
+      });
       const pending = currentIds.size === 0
         ? 0
         : await options.db.crawlRequest.count({
@@ -278,6 +289,7 @@ export function createProductionStageAdapters(
         metrics: {
           ...metrics,
           claimed: claimedIds.length,
+          claimsInProgress,
           extracted: stored,
           stored,
           failed,
@@ -354,6 +366,7 @@ export function createProductionStageAdapters(
         : options.llmProvider;
       let stored = 0;
       let skipped = 0;
+      let noQuestionMatch = 0;
       const affectedQuestionIds = new Set<string>();
 
       for (const articleId of selectedIds) {
@@ -380,6 +393,7 @@ export function createProductionStageAdapters(
         const cappedQuestions = matches
           .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
           .map((match) => match.question);
+        if (cappedQuestions.length === 0) noQuestionMatch += 1;
         if (!provider || cappedQuestions.length === 0) {
           skipped += 1;
           continue;
@@ -408,6 +422,7 @@ export function createProductionStageAdapters(
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
+          noQuestionMatch,
           stored,
           skipped,
           processed: stored,

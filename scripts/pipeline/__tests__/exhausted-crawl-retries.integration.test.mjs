@@ -74,9 +74,10 @@ describeDatabase('exhausted crawl retry integration', () => {
       runId = context.runId;
       const outcome = await refresh(context);
       // Simulate two earlier attempts on this fetch's oldest requests.
+      const run = await prisma.pipelineRun.findUniqueOrThrow({ where: { id: runId } });
       const seeded = await prisma.crawlRequest.updateMany({
         where: { outletId, id: { in: outcome.metrics.currentCrawlIds }, url: { contains: '/blocked-' } },
-        data: { attempts: 2, createdAt: new Date('2025-12-11T00:00:00Z') },
+        data: { attempts: 2, createdAt: run.createdAt },
       });
       assert.equal(seeded.count, 2);
       return outcome;

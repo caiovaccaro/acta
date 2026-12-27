@@ -4,14 +4,23 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 // still use the normal retry-aware repository.
 export const currentRssBatch = new AsyncLocalStorage();
 
+// Check raw input before URL parsing can silently discard controls or rewrite separators.
+export function validCrawlUrl(value) {
+    if (typeof value !== 'string' || value.length > 8192
+        || !/^https?:\/\//i.test(value) || /[\s\u0000-\u001f\u007f\\]|%0[ad]|%00/i.test(value)
+        || !URL.canParse(value)) return false;
+    const url = new URL(value);
+    return !url.username && !url.password && url.href.length <= 8192;
+}
+
 export async function insertFreshCrawls(db, candidates, normalizeUrl) {
     const byUrl = new Map();
     for (const { url, outletId } of candidates) {
-        if (!URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) {
+        if (!validCrawlUrl(url)) {
             continue;
         }
         const normalized = normalizeUrl(url);
-        if (!byUrl.has(normalized)) {
+        if (validCrawlUrl(normalized) && !byUrl.has(normalized)) {
             byUrl.set(normalized, { url: normalized, outletId, status: 'pending' });
         }
     }

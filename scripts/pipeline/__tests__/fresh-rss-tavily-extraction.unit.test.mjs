@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tsImport } from 'tsx/esm/api';
-import { currentRssBatch, insertFreshCrawls } from '../../../apps/crawler/src/rss/currentRssUrls.js';
+import { currentRssBatch, insertFreshCrawls, validCrawlUrl } from '../../../apps/crawler/src/rss/currentRssUrls.js';
+
+test('checks crawl URLs before normalization and before fetching', () => {
+  for (const url of ['file:///tmp/page', 'javascript:void(0)', 'https://user:pass@example.org',
+    'https://example.org/\npath', 'https://example.org/%0D', 'https://example.org/\\path',
+    'https://example.org/' + 'x'.repeat(8192), null]) {
+    assert.equal(validCrawlUrl(url), false);
+  }
+  assert.equal(validCrawlUrl('https://example.org/story?q=new%20article'), true);
+});
 
 test('overlapping feed handlers do not share candidates', async () => {
   const a = [];

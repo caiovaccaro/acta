@@ -217,6 +217,10 @@ const articleHandler = async (context) => {
         // Process the article
         const startTime = Date.now();
         try {
+            const status = context.response?.statusCode ?? context.response?.status;
+            if (typeof status === 'number' && status >= 400) {
+                throw new Error(`Article request returned HTTP ${status}`);
+            }
             await processAndSaveArticle(
                 body,
                 articleUrl,

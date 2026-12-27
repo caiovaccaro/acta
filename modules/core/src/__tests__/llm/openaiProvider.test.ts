@@ -252,6 +252,20 @@ describe('OpenAIProvider', () => {
       expect(client.chat.completions.create).toHaveBeenCalledTimes(1);
     });
 
+    it('reserves each classification and stops a sequential batch when the budget runs out', async () => {
+      const reserve = jest.fn<() => Promise<{ reservationId: string }>>()
+        .mockResolvedValueOnce({ reservationId: 'first' })
+        .mockRejectedValue(new LLMBudgetExceededError());
+      const guarded = new OpenAIProvider({ apiKey: 'test-api-key', onReserve: reserve });
+      const client = (guarded as any).client;
+      client.chat.completions.create.mockResolvedValue(mockCompletion());
+      await expect(guarded.batchClassifyStances({
+        items: [stanceParams, stanceParams, stanceParams], options: { maxBatchSize: 1 },
+      })).rejects.toBeInstanceOf(LLMBudgetExceededError);
+      expect(reserve).toHaveBeenCalledTimes(2);
+      expect(client.chat.completions.create).toHaveBeenCalledTimes(1);
+    });
+
     it('does not send a paid request when reservation is rejected', async () => {
       const ledgerProvider = new OpenAIProvider({
         apiKey: 'test-api-key',
