@@ -16,4 +16,6 @@ Send one weekly moderation digest, retain extracted articles across human review
 
 ## Impact
 
+Linear issue CAI-270. The weekly reliability report checks digest acceptance and outstanding approved batches.
+
 The production runner, topic editor, Prisma schema and Resend adapter change. Scheduling stays disabled pending the operational demonstration in documentation/weekly-editorial-cycle.md.
