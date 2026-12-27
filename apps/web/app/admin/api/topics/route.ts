@@ -1,3 +1,4 @@
+import { topicExclusion } from '../../../../../../modules/core/src/analysis/topicDiscovery';
 import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/prisma';
@@ -19,7 +20,11 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json(topics);
+    const rejected = topics.filter((topic) => topic.moderationStatus === 'rejected');
+    return NextResponse.json(topics.map((topic) => ({
+      ...topic,
+      exclusion: topic.moderationStatus === 'pending' ? topicExclusion(topic, rejected) : null,
+    })));
   } catch (error) {
     console.error('Error fetching topics:', error);
     return NextResponse.json(

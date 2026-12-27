@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "issue": "CAI-271",
+  "changeId": "p1-27-editorial-exclusions",
+  "openSpecCommand": "npx openspec validate p1-27-editorial-exclusions --strict --no-interactive",
+  "tests": {
+    "unit": "node --import tsx --test scripts/pipeline/__tests__/editorial-exclusions.test.mjs",
+    "integration": "npm run test:weekly-editorial",
+    "e2e": "npm run test:p1-01:e2e",
+    "regression": "npm test"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-27-editorial-exclusions/specs/editorial-exclusions/spec.md"
+  ],
+  "evidenceFiles": [
+    "apps/web/app/admin/api/topics/route.ts",
+    "apps/web/app/admin/topics/page.tsx",
+    "modules/core/src/analysis/editorialExclusions.ts",
+    "modules/core/src/analysis/topicDiscovery.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "openspec/changes/p1-27-editorial-exclusions/design.md",
+    "openspec/changes/p1-27-editorial-exclusions/proposal.md",
+    "openspec/changes/p1-27-editorial-exclusions/specs/editorial-exclusions/spec.md",
+    "openspec/changes/p1-27-editorial-exclusions/tasks.md",
+    "scripts/pipeline/__tests__/editorial-exclusions.test.mjs",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/editorialMail.ts",
+    "openspec/changes/p1-27-editorial-exclusions/verification.json"
+  ],
+  "trackedPaths": [
+    "apps/web/app/admin/api/topics/route.ts",
+    "apps/web/app/admin/topics/page.tsx",
+    "modules/core/src/analysis/editorialExclusions.ts",
+    "modules/core/src/analysis/topicDiscovery.ts",
+    "modules/core/src/llm/providers/openaiProvider.ts",
+    "openspec/changes/p1-27-editorial-exclusions/design.md",
+    "openspec/changes/p1-27-editorial-exclusions/proposal.md",
+    "openspec/changes/p1-27-editorial-exclusions/specs/editorial-exclusions/spec.md",
+    "openspec/changes/p1-27-editorial-exclusions/tasks.md",
+    "scripts/pipeline/__tests__/editorial-exclusions.test.mjs",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/editorialMail.ts",
+    "openspec/changes/p1-27-editorial-exclusions/verification.json"
+  ],
+  "reportPath": "governance-reports/CAI-271.json"
+}

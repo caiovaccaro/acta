@@ -1471,6 +1471,8 @@ ${articleLines}
 
 Task:
 - Identify the main topics/themes discussed across these articles.
+- Exclude anything about crime, criminal cases, sports or accidents, even when the headline only names people, teams or places. Do not reframe excluded events as broader themes.
+- Only cite supplied article IDs. Return {"topics": []} if no eligible topic remains.
 - Return a JSON object:
 {
   "topics": [
@@ -1482,7 +1484,7 @@ Task:
     }
   ]
 }
-- Keep 3-10 topics. Prefer concise names. Confidence reflects how strong the cluster is.`;
+- Keep at most 10 topics. Prefer concise names. Confidence reflects how strong the cluster is.`;
   }
 
   private parseTopicDiscoveryResponse(content: string): TopicDiscoveryResult {
