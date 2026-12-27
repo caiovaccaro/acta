@@ -19,7 +19,10 @@ export async function insertFreshCrawls(db, candidates, normalizeUrl) {
         if (!validCrawlUrl(url)) {
             continue;
         }
-        const normalized = normalizeUrl(url);
+        const parsed = new URL(url);
+        if (/\/(?:sports?|deportes|esportes|futebol|football|soccer|crime|accidents?)(?:\/|$)/i.test(parsed.pathname)) continue;
+        if (parsed.hostname === 'dw.com' || parsed.hostname.endsWith('.dw.com')) parsed.searchParams.delete('maca');
+        const normalized = normalizeUrl(parsed.href);
         if (validCrawlUrl(normalized) && !byUrl.has(normalized)) {
             byUrl.set(normalized, { url: normalized, outletId, status: 'pending' });
         }

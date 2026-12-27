@@ -35,12 +35,20 @@ export interface UpdateTopicInput {
  * @param id - Topic ID
  * @returns Topic or null if not found
  */
-export async function findTopicById(id: string): Promise<Topic | null> {
-  return prisma.topic.findUnique({
+export async function findTopicById(id: string, followMerges = false): Promise<Topic | null> {
+  const topic = await prisma.topic.findUnique({
     where: { id },
     include: {
       questions: true,
       topicArticles: true,
+    },
+  });
+  if (topic || !followMerges) return topic;
+  // Public reads can follow historical IDs. Mutations require a live ID.
+  return prisma.topic.findFirst({
+    where: {
+      moderationStatus: 'approved',
+      discoveredFromArticles: { array_contains: [{ type: 'convergence', sourceTopics: [{ id }] }] },
     },
   });
 }
@@ -327,46 +335,14 @@ export async function convergeTopics(
       })),
     };
 
-    // Merge discoveredFromArticles if both have data
-    let mergedDiscoveredFromArticles = targetTopic.discoveredFromArticles;
-    if (sourceTopics.some(t => t.discoveredFromArticles)) {
-      const sourceDiscovered = sourceTopics
-        .filter(t => t.discoveredFromArticles)
-        .map(t => t.discoveredFromArticles);
-      
-      if (Array.isArray(mergedDiscoveredFromArticles)) {
-        mergedDiscoveredFromArticles = [
-          ...(mergedDiscoveredFromArticles as any[]),
-          ...sourceDiscovered,
-        ];
-      } else {
-        mergedDiscoveredFromArticles = sourceDiscovered;
-      }
-    }
-
-    // 5. Update target topic metadata
-    const updateData: any = {
-      name: newName || targetTopic.name,
-      description: newDescription !== undefined ? newDescription : targetTopic.description,
+    const history = [targetTopic, ...sourceTopics].flatMap(({ discoveredFromArticles: value }) =>
+      value == null ? [] : Array.isArray(value) ? value : [value]);
+    const updateData = {
+      name: newName ?? targetTopic.name,
+      description: newDescription ?? targetTopic.description,
       safetyNoteRequired: sourceTopics.some(t => t.safetyNoteRequired) || targetTopic.safetyNoteRequired,
-      discoveredFromArticles: mergedDiscoveredFromArticles as any,
+      discoveredFromArticles: [...history, { type: 'convergence', ...convergenceHistory }],
     };
-
-    // Store convergence history in discoveredFromArticles (or add separate field if schema updated)
-    // For now, we'll merge it into discoveredFromArticles
-    if (targetTopic.discoveredFromArticles) {
-      const currentHistory = Array.isArray(targetTopic.discoveredFromArticles)
-        ? targetTopic.discoveredFromArticles
-        : [targetTopic.discoveredFromArticles];
-      updateData.discoveredFromArticles = [
-        ...currentHistory,
-        { type: 'convergence', ...convergenceHistory },
-      ] as any;
-    } else {
-      updateData.discoveredFromArticles = [
-        { type: 'convergence', ...convergenceHistory },
-      ] as any;
-    }
 
     const updatedTargetTopic = await tx.topic.update({
       where: { id: targetTopicId },

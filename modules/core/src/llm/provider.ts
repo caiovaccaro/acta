@@ -167,7 +167,8 @@ export interface LLMProvider {
    * Discover topics from a set of articles (reactive discovery).
    */
   discoverTopicsFromArticles(
-    articles: Array<{ id: string; title: string; textContent: string; excerpt?: string | null }>
+    articles: Array<{ id: string; title: string; textContent: string; excerpt?: string | null }>,
+    catalog?: string[],
   ): Promise<TopicDiscoveryResult>;
 
   /**

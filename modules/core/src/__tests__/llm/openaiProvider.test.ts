@@ -40,6 +40,16 @@ describe('OpenAIProvider', () => {
     mockOpenAI = (provider as any).client;
   });
 
+  it('supplies the catalog and parses an existing theme assignment', async () => {
+    const entry = { name: 'Serbia vote', catalogName: 'Elections', recurring: false, articleIds: ['a'], confidence: 0.95 };
+    mockOpenAI.chat.completions.create.mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ topics: [entry] }) } }],
+    });
+    const result = await provider.discoverTopicsFromArticles([{ id: 'a', title: 'Polls close', textContent: 'Vote' }], ['Elections']);
+    expect(mockOpenAI.chat.completions.create.mock.calls[0][0].messages[0].content).toContain('["Elections"]');
+    expect(result.topics[0]).toMatchObject(entry);
+  });
+
   describe('constructor', () => {
     it('throws error when API key is missing', () => {
       expect(() => {

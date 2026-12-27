@@ -86,6 +86,8 @@ export interface BarQuestionValidation {
 }
 
 export interface DiscoveredTopic {
+  catalogName?: string;
+  recurring?: boolean;
   name: string;
   description: string;
   confidence: number; // 0-1
