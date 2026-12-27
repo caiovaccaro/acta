@@ -3,7 +3,7 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
-import { buildAdversarialPrompt, requestAdversarialReview } from './adversarial.mjs';
+import { MAX_REVIEW_INPUT_CHARS, buildAdversarialPrompt, requestAdversarialReview } from './adversarial.mjs';
 import { loadLinearIssue, ReadinessError, runCommand } from './readiness.mjs';
 
 function extractReference(body, label, pattern) {
@@ -39,10 +39,13 @@ async function main() {
       return `--- ${file} ---\n${content}`;
     }),
   );
-  const { stdout: diff } = await runCommand(
-    `git diff --unified=40 ${pullRequest.base.sha}...${pullRequest.head.sha} -- . ':!package-lock.json'`,
+  const readDiff = (lines) => runCommand(
+    `git diff --unified=${lines} ${pullRequest.base.sha}...${pullRequest.head.sha} -- . ':!package-lock.json'`,
     { cwd: process.cwd() },
   );
+  // Preserve all changed lines before spending the review budget on context.
+  let { stdout: diff } = await readDiff(40);
+  if (diff.length > MAX_REVIEW_INPUT_CHARS) ({ stdout: diff } = await readDiff(5));
   const prompt = buildAdversarialPrompt({
     issue: linearIssue.description,
     artifacts: artifactParts.join('\n\n'),
@@ -79,7 +82,9 @@ main().catch(async (error) => {
   const message = error instanceof Error ? error.message : 'Unknown adversarial review failure';
   process.stderr.write(`Adversarial review failed: ${message}\n`);
   process.exitCode = 1;
-  if (error instanceof ReadinessError && error.details.reviewSummary && process.env.GITHUB_STEP_SUMMARY) {
+  if (error instanceof ReadinessError && error.details.reviewSummary) {
+    process.stderr.write(error.details.reviewSummary);
+    if (!process.env.GITHUB_STEP_SUMMARY) return;
     await appendFile(process.env.GITHUB_STEP_SUMMARY, error.details.reviewSummary, 'utf8');
   }
 });

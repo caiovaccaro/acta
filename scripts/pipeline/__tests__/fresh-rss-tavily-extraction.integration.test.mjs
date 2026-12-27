@@ -148,4 +148,41 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       assert.equal(article.articleAnalysisAttempts.length, 0);
     }
   });
+
+  it('isolates concurrent refreshes and competing Tavily inserts across outlets', async () => {
+    const { refreshDatabaseOutletFeeds } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const { insertFreshCrawls } = await import('../../../apps/crawler/src/rss/currentRssUrls.js');
+    const other = await startFixtureServer();
+    let second;
+    try {
+      second = await prisma.outlet.create({
+        data: { name: randomUUID(), ideology: 'Center', rssFeeds: [{ url: other.baseUrl + '/feed.xml' }] },
+      });
+      const [a, b, tavily] = await Promise.all([
+        refreshDatabaseOutletFeeds(),
+        refreshDatabaseOutletFeeds(),
+        insertFreshCrawls(prisma, ['0', 'signal'].map((suffix) => ({
+          url: other.baseUrl + '/article-' + suffix, outletId: second.id,
+        })), (url) => url),
+      ]);
+      for (const refresh of [a, b]) {
+        assert.equal(refresh.feedsProcessed, 2);
+        assert.equal(refresh.feedsFailed, 0);
+      }
+      const rows = await prisma.crawlRequest.findMany({ where: { outletId: second.id } });
+      assert.equal(rows.length, 4);
+      const ids = [...a.currentCrawlIds, ...b.currentCrawlIds, ...tavily];
+      assert.deepEqual(ids.sort(), rows.map(({ id }) => id).sort());
+      for (const row of rows) {
+        assert.equal(new URL(row.url).origin, other.baseUrl);
+        if (row.url.endsWith('/article-signal')) assert.ok(tavily.includes(row.id));
+        if (row.url.endsWith('/article-1') || row.url.endsWith('/article-2')) {
+          assert.ok(!tavily.includes(row.id));
+        }
+      }
+    } finally {
+      if (second) await prisma.outlet.delete({ where: { id: second.id } });
+      await other.close();
+    }
+  });
 });
