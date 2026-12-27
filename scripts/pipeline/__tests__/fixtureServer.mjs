@@ -11,7 +11,7 @@ export async function startFixtureServer() {
           { title: 'Fixture climate policy article 0', link: `${baseUrl}/article-0` },
           { title: 'Fixture climate policy article 1', link: `${baseUrl}/article-1` },
         ]
-        : Array.from({ length: 3 }, (_, index) => ({
+        : [0, 1, 2, 2].map((index) => ({
           title: `Fixture climate policy article ${index}`,
           link: `${baseUrl}/article-${index}`,
         }));

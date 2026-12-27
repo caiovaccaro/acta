@@ -25,12 +25,12 @@ start_postgres() {
     -p "127.0.0.1:${host_port}:5432" \
     postgres:16 >/dev/null
   for _ in {1..30}; do
-    if docker exec "$name" pg_isready -U acta_restore -d acta_restore >/dev/null 2>&1; then
+    if docker exec "$name" pg_isready -h 127.0.0.1 -U acta_restore -d acta_restore >/dev/null 2>&1; then
       return
     fi
     sleep 1
   done
-  docker exec "$name" pg_isready -U acta_restore -d acta_restore >/dev/null
+  docker exec "$name" pg_isready -h 127.0.0.1 -U acta_restore -d acta_restore >/dev/null
 }
 
 start_postgres "$source_container"

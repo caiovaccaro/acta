@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
+import { transitionPipelineRun } from '../../../modules/db/src/repositories/pipelineRunRepository.ts';
 import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
 import { createProductionStageAdapters } from '../productionAdapters.ts';
 import { startFixtureServer } from './fixtureServer.mjs';
@@ -68,13 +70,22 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
   });
 
   it('scores only fresh RSS and Tavily claims despite resurfaced and concurrent work', async () => {
+    const rejected = await prisma.question.create({
+      data: { topicId, questionText: 'Does fixture climate policy reduce emissions?', isActive: true },
+    });
     const stance = { stance: 'YesItSeemsSo', confidence: 0.9, reasoning: 'fixture' };
+    let paidPairs = 0;
     const adapters = createProductionStageAdapters({
       db: prisma,
       env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
       llmProvider: {
         classifyStance: async () => stance,
-        batchClassifyStances: async ({ items }) => items.map(() => stance),
+        batchClassifyStances: async ({ items }) => {
+          paidPairs += items.length;
+          return items.map(({ question }) => question.text === rejected.questionText
+            ? { stance: 'Unclear', confidence: 0.1, reasoning: 'unrelated' }
+            : stance);
+        },
       },
     });
     adapters.tavily_trends.run = async (context) => {
@@ -100,7 +111,10 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
         const old = await prisma.crawlRequest.findUniqueOrThrow({
           where: { url: fixture.baseUrl + '/article-0' },
         });
-        outcome.cursor = { currentCrawlIds: [...outcome.metrics.currentCrawlIds, old.id] };
+        const unrelated = await prisma.crawlRequest.create({
+          data: { outletId, url: fixture.baseUrl + '/unrelated', status: 'pending' },
+        });
+        outcome.cursor = { currentCrawlIds: [...outcome.metrics.currentCrawlIds, old.id, unrelated.id] };
         return outcome;
       } finally {
         await prisma.outlet.update({ where: { id: outletId }, data: { rssFeeds: [good] } });
@@ -121,6 +135,28 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       }
       return outcome;
     };
+    const classify = adapters.stance_classification.run;
+    adapters.stance_classification.run = async (context) => {
+      // Interrupt after the first article's writes, before the stage can checkpoint.
+      await assert.rejects(classify({
+        ...context, heartbeat: async () => { throw new Error('fixture interruption'); },
+      }), /fixture interruption/);
+      assert.equal(paidPairs, 2);
+      const paused = await transitionPipelineRun(context.runId, 'running', 'failed_recoverable', {}, prisma);
+      const resumed = await transitionPipelineRun(context.runId, 'failed_recoverable', 'running', {}, prisma);
+      assert.ok(paused.startedAt);
+      assert.deepEqual(resumed.startedAt, paused.startedAt);
+      return classify(context);
+    };
+    // Scheduling lives on GitHub. Local operational verification opts in
+    // to a read-only check. CI uses the isolated fixture without live credentials.
+    const assertDisabled = () => {
+      if (process.env.VERIFY_ACTA_WORKFLOW_STATE !== '1') return;
+      const state = execFileSync('gh', ['api', 'repos/caiovaccaro/acta/actions/workflows/447167065',
+        '--jq', '.state'], { encoding: 'utf8' });
+      assert.equal(state.trim(), 'disabled_manually');
+    };
+    assertDisabled();
     const result = await runPipelineSlice({
       argv: [
         '--max-runtime-minutes=285',
@@ -137,12 +173,19 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       adapters,
     });
 
+    assertDisabled();
     assert.equal(result.exitCode, 0);
+    assert.equal(result.summary.trigger, 'manual');
+    const moderation = result.summary.stages.find(({ stage }) => stage === 'finalize').metrics.moderation;
+    assert.equal(moderation.mode, 'shadow');
+    assert.equal(moderation.mutated, false);
     assert.ok(runId);
     const metrics = (name) => result.summary.stages.find(({ stage }) => stage === name).metrics;
     const crawls = await prisma.crawlRequest.findMany({ where: { outletId }, orderBy: { url: 'asc' } });
     assert.deepEqual(crawls.map(({ url }) => new URL(url).pathname),
-      ['/article-0', '/article-1', '/article-2', '/article-tavily']);
+      ['/article-0', '/article-1', '/article-2', '/article-tavily', '/unrelated']);
+    assert.equal(crawls[4].status, 'pending');
+    assert.equal(crawls[4].attempts, 0);
     const [pending, failed, rss, tavily] = crawls;
     assert.equal(pending.status, 'pending');
     assert.equal(pending.attempts, 0);
@@ -157,6 +200,17 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     assert.equal(metrics('article_extraction').claimsInProgress, 0);
     assert.equal(metrics('stance_classification').noQuestionMatch, 0);
     assert.equal(metrics('topic_matching').matched, 2);
+    const classification = metrics('stance_classification');
+    assert.equal(paidPairs, 4);
+    assert.equal(classification.recoveredAttempts, 2);
+    assert.equal(classification.classificationAttempts, 4);
+    assert.equal(classification.unlinkedAttempts, 2);
+    assert.equal(classification.stored, 2);
+    assert.deepEqual(classification.affectedQuestionIds, [questionId]);
+    assert.equal(metrics('verdict_recalculation').recalculated, 1);
+    assert.equal(await prisma.articleAnalysisAttempt.count({ where: { questionId: rejected.id } }), 2);
+    assert.equal(await prisma.articleStance.count({ where: { questionId: rejected.id } }), 0);
+    assert.equal(await prisma.verdict.count({ where: { questionId: rejected.id } }), 0);
     const scored = await prisma.articleStance.findMany({
       where: { questionId }, include: { article: true },
     });
@@ -170,6 +224,37 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       assert.equal(article.topicArticles.length, Number(article.url.endsWith('true')));
       assert.equal(article.articleAnalysisAttempts.length, 0);
     }
+  });
+
+  it('does not allocate historical work when this run has no discoveries', async () => {
+    const empty = await prisma.pipelineRun.create({ data: { trigger: 'manual', status: 'running' } });
+    try {
+      const adapters = createProductionStageAdapters({ db: prisma });
+      const outcome = await adapters.article_extraction.run({
+        runId: empty.id, limits: { maxNewArticles: 2 }, heartbeat: async () => {},
+      });
+      assert.equal(outcome.metrics.reason, 'empty_current_fetch');
+      assert.deepEqual(outcome.metrics.claimedIds, []);
+      assert.equal(outcome.backlogRemaining, false);
+    } finally {
+      await prisma.pipelineRun.delete({ where: { id: empty.id } });
+    }
+  });
+
+  it('gives overlapping workers one claim and releases it on preflight failure', async () => {
+    const { claimCrawlRequestsByIds } = await import('../../../modules/db/src/repositories/crawlRequestRepository.ts');
+    const { extractClaimedCrawlRequests } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const { id } = await prisma.crawlRequest.create({
+      data: { outletId, url: 'invalid:fixture', status: 'pending' },
+    });
+    const workers = await Promise.all([
+      claimCrawlRequestsByIds([id], prisma), claimCrawlRequestsByIds([id], prisma),
+    ]);
+    assert.deepEqual(workers.flat(), [id]);
+    await assert.rejects(extractClaimedCrawlRequests([id], new Set([id])), /Invalid or inactive/);
+    const released = await prisma.crawlRequest.findUniqueOrThrow({ where: { id } });
+    assert.equal(released.status, 'pending');
+    assert.equal(released.attempts, 1);
   });
 
   it('isolates concurrent refreshes and competing Tavily inserts across outlets', async () => {
@@ -210,7 +295,9 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
   });
 
   it('rejects HTTP and soft 404 pages without storing articles or leaving open claims', async () => {
-    const { extractClaimedCrawlRequests } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const { extractClaimedCrawlRequests, summarizeExtractionClaims } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    assert.throws(() => summarizeExtractionClaims([{ status: 'in_progress', _count: 1 }], 1), /reconcile/);
+    assert.throws(() => summarizeExtractionClaims([], 1), /reconcile/);
     const claims = await prisma.crawlRequest.createManyAndReturn({
       data: ['missing', 'soft-missing', 'generic-missing'].map((path) => ({
         outletId, url: fixture.baseUrl + '/' + path, status: 'in_progress', attempts: 3,

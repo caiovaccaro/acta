@@ -31,6 +31,7 @@ import {
 } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { normalizeUrl } from '../../modules/db/src/utils/urlNormalizer';
 import { insertFreshCrawls, validCrawlUrl } from '../../apps/crawler/src/rss/currentRssUrls.js';
+import { getCurrentMonthPeriod } from '../../modules/core/src/utils/monthPeriod';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -56,26 +57,27 @@ function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'cur
 
 async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
   const run = await db.pipelineRun.findUniqueOrThrow({
-    where: { id: runId }, select: { createdAt: true },
+    where: { id: runId }, select: { startedAt: true, createdAt: true },
   });
   const stages = await db.pipelineStageRun.findMany({
     where: {
       pipelineRunId: runId,
       stage: { in: ['rss_refresh', 'tavily_priority'] },
+      status: 'completed',
     },
   });
   const ids = new Set<string>();
   for (const stage of stages) {
+    // Only final inserts recorded by both outputs of the same discovery stage
+    // can authorize extraction. Never combine conflicting checkpoints by union.
+    const inserted = new Set(asIdList(stage.metrics));
     for (const id of asIdList(stage.cursor)) {
-      ids.add(id);
-    }
-    for (const id of asIdList(stage.metrics)) {
-      ids.add(id);
+      if (inserted.has(id)) ids.add(id);
     }
   }
   // A stale checkpoint cannot authorize a pending row from an earlier run.
   const current = await db.crawlRequest.findMany({
-    where: { id: { in: [...ids] }, createdAt: { gte: run.createdAt } },
+    where: { id: { in: [...ids] }, createdAt: { gte: run.startedAt ?? run.createdAt } },
     select: { id: true, url: true },
   });
   return new Set(current.filter(({ url }) => validCrawlUrl(url)).map(({ id }) => id));
@@ -236,7 +238,6 @@ export function createProductionStageAdapters(
     stage: 'article_extraction',
     async run(context): Promise<StageOutcome> {
       const helpers = await crawlHelpers();
-      await helpers.recoverStuckCrawlRequests();
       const cap = context.limits.maxNewArticles;
       const claimBudget = Math.max(cap * MAX_RETRY_ATTEMPTS, cap);
       const attemptedIds = new Set<string>();
@@ -247,8 +248,18 @@ export function createProductionStageAdapters(
 
       const currentIds = await loadCurrentRunCrawlIds(options.db, context.runId);
 
+      if (!currentIds.size) {
+        return {
+          kind: 'completed', backlogRemaining: false,
+          metrics: {
+            ...poolMetrics([], []), reason: 'empty_current_fetch', claimed: 0,
+            claimsInProgress: 0, extracted: 0, stored: 0, failed: 0, current: 0, backlogRemaining: false,
+          },
+        };
+      }
+      await helpers.recoverStuckCrawlRequests();
       while (stored < cap && claimedIds.length < claimBudget) {
-        const catalog = await loadPriorityCatalog(options.db);
+        const catalog = await loadPriorityCatalog(options.db, [...currentIds]);
         catalog.crawls = catalog.crawls.filter(
           (crawl) => currentIds.has(crawl.id)
             && crawl.attempts < MAX_RETRY_ATTEMPTS
@@ -260,6 +271,9 @@ export function createProductionStageAdapters(
           remaining,
           new Date(),
         );
+        if (allocated.some(({ id }) => !currentIds.has(id))) {
+          throw new Error('Allocation outside current fetch');
+        }
         const batchIds = await claimAllocatedCrawls(allocated, options.db);
         if (batchIds.length === 0) {
           break;
@@ -279,6 +293,7 @@ export function createProductionStageAdapters(
       const claimsInProgress = await options.db.crawlRequest.count({
         where: { status: 'in_progress', id: { in: claimedIds } },
       });
+      if (claimsInProgress > 0) throw new Error('Extraction left unfinished claims');
       const pending = currentIds.size === 0
         ? 0
         : await options.db.crawlRequest.count({
@@ -336,11 +351,11 @@ export function createProductionStageAdapters(
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
       const scope = await currentRunArticles(options.db, context.runId);
+      const reportingMonth = getCurrentMonthPeriod(scope?.extractedAt.gte);
       const eligibleArticles = scope
         ? await options.db.article.findMany({
           where: {
             ...scope,
-            articleAnalysisAttempts: { none: {} },
             topicArticles: {
               some: {
                 topic: {
@@ -350,23 +365,24 @@ export function createProductionStageAdapters(
               },
             },
           },
-          orderBy: { extractedAt: 'desc' },
-          take: context.limits.maxAnalysisArticles,
+          orderBy: [{ extractedAt: 'desc' }, { id: 'asc' }],
+          take: context.limits.maxAnalysisArticles + 1,
         })
         : [];
-      const selectedIds = eligibleArticles.map((article) => article.id);
+      const backlogRemaining = eligibleArticles.length > context.limits.maxAnalysisArticles;
+      const selectedIds = eligibleArticles.slice(0, context.limits.maxAnalysisArticles).map(({ id }) => id);
       const allocated = selectedIds.map((id) => ({
         id,
         kind: 'article' as const,
         pool: 'priority' as const,
         score: 0,
       }));
-      const provider = selectedIds.length > 0
-        ? createProductionLlmProvider(options, context.runId, context.stage)
-        : options.llmProvider;
+      let provider = options.llmProvider;
+      let recoveredAttempts = 0;
       let stored = 0;
       let skipped = 0;
       let noQuestionMatch = 0;
+      let classificationAttempts = 0;
       const affectedQuestionIds = new Set<string>();
 
       for (const articleId of selectedIds) {
@@ -374,6 +390,7 @@ export function createProductionStageAdapters(
           where: { id: articleId },
           include: {
             topicArticles: { include: { topic: true } },
+            articleAnalysisAttempts: { where: { month: reportingMonth }, select: { questionId: true, month: true } },
           },
         });
         if (!article) {
@@ -385,6 +402,7 @@ export function createProductionStageAdapters(
           .map((link) => link.topicId);
         const questions = await options.db.question.findMany({
           where: { topicId: { in: topicIds }, isActive: true },
+          orderBy: { id: 'asc' },
           include: { topic: true },
         });
         const matches = await matchArticleToQuestions(article, questions, {
@@ -393,44 +411,63 @@ export function createProductionStageAdapters(
         const cappedQuestions = matches
           .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
           .map((match) => match.question);
-        if (cappedQuestions.length === 0) noQuestionMatch += 1;
-        if (!provider || cappedQuestions.length === 0) {
-          skipped += 1;
-          continue;
+        // A worker may have saved attempts before losing its stage checkpoint.
+        // Keep those articles inside the cap and never pay for a saved pair again.
+        const prior = article.articleAnalysisAttempts;
+        recoveredAttempts += prior.length;
+        const completed = new Set(prior.map(({ questionId }) => questionId));
+        const pending = cappedQuestions
+          .filter(({ id }) => !completed.has(id))
+          .slice(0, Math.max(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE - prior.length));
+        if (cappedQuestions.length === 0 && prior.length === 0) noQuestionMatch += 1;
+        const results = [...prior];
+        if (pending.length > 0) {
+          provider ??= createProductionLlmProvider(options, context.runId, context.stage);
+          results.push(...await classifyArticleStances(
+            article,
+            pending,
+            provider,
+            { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
+            reportingMonth,
+          ));
         }
-        const results = await classifyArticleStances(
-          article,
-          cappedQuestions,
-          provider,
-          { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
-        );
-        if (results.length === 0) {
-          skipped += 1;
-        } else {
-          stored += results.length;
-          for (const result of results) {
-            affectedQuestionIds.add(result.questionId);
-          }
-        }
+        // A low-confidence Unclear response is an audit attempt only.
+        // Count the persisted links for these exact article/question/month tuples.
+        classificationAttempts += results.length;
+        const linked = results.length === 0 ? [] : await options.db.articleStance.findMany({
+          where: {
+            articleId,
+            OR: results.map(({ questionId, month }) => ({
+              questionId, articleAnalysisAttempt: { month },
+            })),
+          },
+          select: { questionId: true },
+        });
+        if (linked.length === 0) skipped += 1;
+        stored += linked.length;
+        for (const { questionId } of linked) affectedQuestionIds.add(questionId);
         await context.heartbeat();
       }
 
       const metrics = poolMetrics(allocated, selectedIds);
       return {
         kind: 'completed',
-        cursor: { affectedQuestionIds: [...affectedQuestionIds] },
+        cursor: { affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString() },
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
           noQuestionMatch,
+          classificationAttempts,
+          recoveredAttempts,
+          unlinkedAttempts: classificationAttempts - stored,
           stored,
           skipped,
           processed: stored,
           mutated: stored > 0,
           affectedQuestionIds: [...affectedQuestionIds],
-          backlogRemaining: eligibleArticles.length === context.limits.maxAnalysisArticles,
+          backlogRemaining,
         },
-        backlogRemaining: eligibleArticles.length === context.limits.maxAnalysisArticles,
+        backlogRemaining,
       };
     },
   };
@@ -444,14 +481,17 @@ export function createProductionStageAdapters(
           stage: 'stance_classification',
         },
       });
-      const cursor = classification?.cursor as { affectedQuestionIds?: string[] } | null;
+      const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string } | null;
       const metrics = classification?.metrics as { affectedQuestionIds?: string[] } | null;
       const questionIds = cursor?.affectedQuestionIds
         ?? metrics?.affectedQuestionIds
         ?? [];
       const verdicts = questionIds.length > 0
-        ? await calculateAndStoreVerdicts(questionIds)
+        ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)
         : [];
+      if (verdicts.length !== questionIds.length) {
+        throw new Error('Incomplete verdict recalculation');
+      }
       await context.heartbeat();
       return {
         kind: 'completed',

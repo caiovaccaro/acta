@@ -56,7 +56,8 @@ export async function transitionPipelineRun(
     where: { id, status: from },
     data: {
       status: to,
-      startedAt: to === 'running' ? now : undefined,
+      // A resumed run keeps the boundary used by discovery and classification.
+      startedAt: from === 'queued' && to === 'running' ? now : undefined,
       heartbeatAt: options.heartbeatAt,
       finishedAt: terminal ? now : undefined,
       nextEligibleAt: options.nextEligibleAt,

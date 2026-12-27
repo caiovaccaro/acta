@@ -51,12 +51,11 @@ export async function processAndSaveArticle(
             titleLength: articleData.title?.length || 0,
             hasTextContent: !!articleData.textContent,
             textContentLength: articleData.textContent?.length || 0,
-            titlePreview: articleData.title?.substring(0, 100) || 'N/A',
         });
         
         // Use RSS title as fallback if parser didn't extract title
         if (!articleData.title && rssTitle) {
-            log.warn(`Parser didn't extract title, using RSS title: ${rssTitle.substring(0, 100)}`);
+            log.warn('Using fallback RSS title');
             articleData.title = rssTitle;
         }
         
@@ -69,15 +68,6 @@ export async function processAndSaveArticle(
 
         // Validate required fields
         if (!articleData.title || !articleData.textContent) {
-            const errorDetails = {
-                title: articleData.title || 'MISSING',
-                textContent: articleData.textContent ? `${articleData.textContent.substring(0, 200)}...` : 'MISSING',
-                titleLength: articleData.title?.length || 0,
-                textContentLength: articleData.textContent?.length || 0,
-                rssTitle: rssTitle || 'N/A',
-                htmlLength: html?.length || 0,
-            };
-            log.error(`[Article Parser] Missing required fields:`, errorDetails);
             throw new Error(`Missing required article fields: title or textContent. Title: ${articleData.title ? 'present' : 'missing'}, TextContent: ${articleData.textContent ? 'present' : 'missing'}`);
         }
         
@@ -129,11 +119,11 @@ export async function processAndSaveArticle(
             await pushData(fullArticleData);
         }
         
-        log.info(`✅ Extracted and saved article: ${articleData.title.substring(0, 60)}...`);
+        log.info('Extracted and saved article');
         
         return article;
     } catch (error) {
-        log.error(`❌ Error processing article ${articleUrl}:`, error.message);
+        log.error('Article processing failed');
         
         // Update crawl request status to failed if we have a crawlRequestId
         if (crawlRequestId) {
@@ -141,10 +131,10 @@ export async function processAndSaveArticle(
                 await updateCrawlRequestStatus(
                     crawlRequestId,
                     CrawlStatus.failed,
-                    error.message || 'Unknown error during article processing'
+                    error.message === 'Article response is a missing-page template' ? error.message : 'Article processing failed'
                 );
             } catch (updateError) {
-                log.error(`Failed to update crawl request status:`, updateError);
+                log.error('Failed to persist crawl status');
             }
         }
         

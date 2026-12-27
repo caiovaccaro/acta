@@ -48,7 +48,7 @@ test('both analysis stages require claims from the current run even when concurr
   const filters = [];
   let claimedIds = ['new'];
   const db = {
-    pipelineRun: { findUnique: async () => ({ startedAt }) },
+    pipelineRun: { findUnique: async () => ({ startedAt, createdAt: new Date(0) }) },
     pipelineStageRun: {
       async findMany({ where }) {
         assert.deepEqual(where, { pipelineRunId: 'current', stage: 'article_extraction' });

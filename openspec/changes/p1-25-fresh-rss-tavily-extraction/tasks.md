@@ -15,4 +15,4 @@
 ## 3. Governance
 
 - [x] 3.1 Synchronize CAI-269 with the OpenSpec scenarios and verify the Linear fixture matches the delta spec
-- [ ] 3.2 Run strict OpenSpec validation and commit-bound `verify:pr-ready` and verify the report is bound to CAI-269
+- [x] 3.2 Run strict OpenSpec validation and commit-bound `verify:pr-ready` and verify the report is bound to CAI-269

@@ -1,6 +1,8 @@
 # Acta Phase 1 Technical Plan: Autonomous Cloud Pipeline
 
 Status: Proposed
+
+The [weekly editorial cycle](weekly-editorial-cycle.md) defines the release criteria for owner notifications and unattended operation. Its two email milestones supersede the per-run owner receipts described in this original proposal.
 Audience: Engineering, operations, and ticket authors
 Primary objective: Keep Acta continuously updated in the cloud with minimal human intervention and a total operating ceiling of USD 50 per month.
 
