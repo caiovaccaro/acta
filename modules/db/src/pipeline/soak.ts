@@ -5,6 +5,7 @@ import { evaluateSoak, type SoakDayMetrics, type SoakReport } from '../../../cor
 export async function loadSoakReport(input: {
   db: PrismaClient;
   now?: Date;
+  weeklyEditorial?: boolean;
 }): Promise<SoakReport> {
   const runs = await input.db.pipelineRun.findMany({
     where: { trigger: 'scheduled' },
@@ -33,5 +34,23 @@ export async function loadSoakReport(input: {
       recovered,
     });
   }
-  return evaluateSoak({ days, now: input.now ?? new Date() });
+  const now = input.now ?? new Date();
+  if (!(input.weeklyEditorial ?? (process.env.ACTA_WEEKLY_EDITORIAL === '1'))) {
+    return evaluateSoak({ days, now });
+  }
+  const mail = await input.db.editorialMail.findMany({
+    where: { acceptedAt: { lte: now }, providerMessageId: { not: null } },
+    select: { key: true, topicIds: true },
+  });
+  const acceptedKeys = new Set(mail.map(({ key }) => key));
+  const approved = await input.db.topic.findMany({
+    where: { moderationStatus: 'approved', id: { in: mail.filter(({ key }) => key.startsWith('weekly/'))
+      .flatMap(({ topicIds }) => topicIds) } },
+    select: { editorialBatchId: true },
+  });
+  const pendingResults = new Set(approved.map(({ editorialBatchId }) => editorialBatchId)
+    .filter((id) => !id || !acceptedKeys.has('results/' + id))).size;
+  const lastDay = days.map(({ day }) => day).sort().at(-1);
+  const from = lastDay ? new Date(Date.parse(lastDay) - 6 * 86400000).toISOString().slice(0, 10) : '';
+  return evaluateSoak({ days: days.filter(({ day }) => day >= from), now, editorial: { acceptedKeys, pendingResults } });
 }

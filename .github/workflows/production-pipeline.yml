@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 330
     env:
       NODE_ENV: production
+      ACTA_WEEKLY_EDITORIAL: '1'
       NEXT_TELEMETRY_DISABLED: "1"
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

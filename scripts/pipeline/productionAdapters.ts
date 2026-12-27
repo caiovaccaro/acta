@@ -1,3 +1,4 @@
+import { installEditorialStages, pendingBatches } from './editorialCycle';
 import type { PrismaClient } from '@prisma/client';
 import type { LLMProvider } from '../../modules/core/src/llm/provider';
 import { OpenAIProvider } from '../../modules/core/src/llm/providers/openaiProvider';
@@ -208,7 +209,13 @@ export function createProductionStageAdapters(
       };
     },
   };
-  adapters.finalize = createShadowModerationAdapter({ db: options.db, env });
+  const weekly = env.ACTA_WEEKLY_EDITORIAL === '1';
+  adapters.finalize = createShadowModerationAdapter({
+    db: options.db, env: weekly ? { ...env, AUTO_APPROVE_TOPICS: 'false' } : env,
+  });
+  if (weekly) installEditorialStages(adapters, options.db,
+    (context) => createProductionLlmProvider(options, context.runId, context.stage),
+    (runId) => currentRunArticles(options.db, runId));
 
   adapters.rss_refresh = {
     stage: 'rss_refresh',
@@ -284,6 +291,7 @@ export function createProductionStageAdapters(
         claimedIds.push(...batchIds);
         allocatedItems.push(...allocated);
         const extraction = await helpers.extractClaimedCrawlRequests(batchIds, currentIds);
+        if (!extraction) throw new Error('Missing extraction summary');
         stored += extraction.extracted;
         failed += extraction.failed;
         await context.heartbeat();
@@ -352,30 +360,33 @@ export function createProductionStageAdapters(
     async run(context): Promise<StageOutcome> {
       const scope = await currentRunArticles(options.db, context.runId);
       const reportingMonth = getCurrentMonthPeriod(scope?.extractedAt.gte);
-      const eligibleArticles = scope
-        ? await options.db.article.findMany({
-          where: {
-            ...scope,
-            topicArticles: {
-              some: {
-                topic: {
-                  moderationStatus: 'approved',
-                  questions: { some: { isActive: true } },
-                },
-              },
-            },
-          },
-          orderBy: [{ extractedAt: 'desc' }, { id: 'asc' }],
-          take: context.limits.maxAnalysisArticles + 1,
-        })
-        : [];
-      const backlogRemaining = eligibleArticles.length > context.limits.maxAnalysisArticles;
-      const selectedIds = eligibleArticles.slice(0, context.limits.maxAnalysisArticles).map(({ id }) => id);
-      const allocated = selectedIds.map((id) => ({
-        id,
-        kind: 'article' as const,
-        pool: 'priority' as const,
-        score: 0,
+      const approved = weekly ? await pendingBatches(options.db) : [];
+      const cap = context.limits.maxAnalysisArticles;
+      // Reserve the first slots for evidence retained across the moderation delay.
+      // A full feed must not starve an approval. Reuse saved attempts on restart.
+      const retained = approved.length ? await options.db.article.findMany({
+        where: { topicArticles: { some: { topic: {
+          id: { in: approved.map(({ id }) => id) }, moderationStatus: 'approved',
+          questions: { some: { isActive: true, validationStatus: 'validated' } },
+        }, OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] } } },
+        orderBy: [{ extractedAt: 'asc' }, { id: 'asc' }], take: cap + 1,
+      }) : [];
+      const fresh = scope && retained.length <= cap ? await options.db.article.findMany({
+        where: {
+          ...scope, id: { notIn: retained.map(({ id }) => id) },
+          topicArticles: { some: { topic: {
+            moderationStatus: 'approved', questions: { some: { isActive: true } },
+          } } },
+        },
+        orderBy: [{ extractedAt: 'desc' }, { id: 'asc' }], take: cap + 1 - retained.length,
+      }) : [];
+      const eligibleArticles = [...retained, ...fresh];
+      const backlogRemaining = eligibleArticles.length > cap;
+      const selected = eligibleArticles.slice(0, cap);
+      const selectedIds = selected.map(({ id }) => id);
+      const allocated = selected.map(({ id, createdAt, publishedDate }) => ({
+        id, createdAt, publishedAt: publishedDate, topicTrend: false, exactMatch: false,
+        kind: 'article' as const, pool: 'priority' as const, score: 0,
       }));
       let provider = options.llmProvider;
       let recoveredAttempts = 0;
@@ -408,6 +419,8 @@ export function createProductionStageAdapters(
         const matches = await matchArticleToQuestions(article, questions, {
           minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE,
         });
+        const batchTopics = new Set(approved.map(({ id }) => id));
+        matches.sort((a, b) => Number(batchTopics.has(b.question.topicId)) - Number(batchTopics.has(a.question.topicId)));
         const cappedQuestions = matches
           .slice(0, PRODUCTION_MAX_QUESTIONS_PER_ARTICLE)
           .map((match) => match.question);
@@ -452,7 +465,10 @@ export function createProductionStageAdapters(
       const metrics = poolMetrics(allocated, selectedIds);
       return {
         kind: 'completed',
-        cursor: { affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString() },
+        cursor: {
+          affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString(),
+          ...(approved.length ? { selectedIds, approvedIds: approved.map(({ id }) => id) } : {}),
+        },
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
@@ -481,7 +497,7 @@ export function createProductionStageAdapters(
           stage: 'stance_classification',
         },
       });
-      const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string } | null;
+      const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[]; approvedIds?: string[] } | null;
       const metrics = classification?.metrics as { affectedQuestionIds?: string[] } | null;
       const questionIds = cursor?.affectedQuestionIds
         ?? metrics?.affectedQuestionIds
@@ -491,6 +507,15 @@ export function createProductionStageAdapters(
         : [];
       if (verdicts.length !== questionIds.length) {
         throw new Error('Incomplete verdict recalculation');
+      }
+      // Leave retained evidence eligible until the verdict writes succeed.
+      // A replacement run can recover stored attempts without another model call.
+      if (weekly && cursor?.selectedIds?.length && cursor.approvedIds?.length) {
+        await options.db.topicArticle.updateMany({
+          where: { articleId: { in: cursor.selectedIds }, topicId: { in: cursor.approvedIds }, editorialRunId: null,
+            topic: { moderationStatus: 'approved', questions: { some: { isActive: true, validationStatus: 'validated' } } } },
+          data: { editorialRunId: context.runId },
+        });
       }
       await context.heartbeat();
       return {

@@ -410,7 +410,21 @@ enum EvidenceType {
 
 // Removed MatchClassificationStatus - ArticleQuestionMatch only stores successfully classified matches
 
+model EditorialMail {
+  key               String    @id
+  topicIds          String[]
+  subject           String
+  body              String    @db.Text
+  createdAt         DateTime  @default(now())
+  claimedAt         DateTime?
+  acceptedAt        DateTime?
+  providerMessageId String?
+
+  @@map("editorial_mail")
+}
+
 model Topic {
+  editorialBatchId    String?
   id                  String   @id @default(uuid())
   name                String   @unique
   description         String?  @db.Text
@@ -429,6 +443,7 @@ model Topic {
   topicArticles       TopicArticle[]
   timelineEvents      TimelineEvent[]
 
+  @@index([editorialBatchId])
   @@index([moderationStatus])
   @@index([isFeatured])
   @@index([featuredOrder])
@@ -475,6 +490,8 @@ model Question {
 }
 
 model TopicArticle {
+  questionRunId String?
+  editorialRunId String?
   id        String   @id @default(uuid())
   topicId   String
   articleId String
