@@ -68,13 +68,19 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
   });
 
   it('scores only fresh RSS and Tavily claims despite resurfaced and concurrent work', async () => {
+    const rejected = await prisma.question.create({
+      data: { topicId, questionText: 'Does fixture climate policy reduce emissions?', isActive: true },
+    });
     const stance = { stance: 'YesItSeemsSo', confidence: 0.9, reasoning: 'fixture' };
     const adapters = createProductionStageAdapters({
       db: prisma,
       env: { ACTA_LLM_MONTHLY_CEILING_USD: '30.000000' },
       llmProvider: {
         classifyStance: async () => stance,
-        batchClassifyStances: async ({ items }) => items.map(() => stance),
+        batchClassifyStances: async ({ items }) => items.map(({ question }) =>
+          question.text === rejected.questionText
+            ? { stance: 'Unclear', confidence: 0.1, reasoning: 'unrelated' }
+            : stance),
       },
     });
     adapters.tavily_trends.run = async (context) => {
@@ -157,6 +163,15 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     assert.equal(metrics('article_extraction').claimsInProgress, 0);
     assert.equal(metrics('stance_classification').noQuestionMatch, 0);
     assert.equal(metrics('topic_matching').matched, 2);
+    const classification = metrics('stance_classification');
+    assert.equal(classification.classificationAttempts, 4);
+    assert.equal(classification.unlinkedAttempts, 2);
+    assert.equal(classification.stored, 2);
+    assert.deepEqual(classification.affectedQuestionIds, [questionId]);
+    assert.equal(metrics('verdict_recalculation').recalculated, 1);
+    assert.equal(await prisma.articleAnalysisAttempt.count({ where: { questionId: rejected.id } }), 2);
+    assert.equal(await prisma.articleStance.count({ where: { questionId: rejected.id } }), 0);
+    assert.equal(await prisma.verdict.count({ where: { questionId: rejected.id } }), 0);
     const scored = await prisma.articleStance.findMany({
       where: { questionId }, include: { article: true },
     });

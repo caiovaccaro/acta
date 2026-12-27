@@ -367,6 +367,7 @@ export function createProductionStageAdapters(
       let stored = 0;
       let skipped = 0;
       let noQuestionMatch = 0;
+      let classificationAttempts = 0;
       const affectedQuestionIds = new Set<string>();
 
       for (const articleId of selectedIds) {
@@ -404,14 +405,21 @@ export function createProductionStageAdapters(
           provider,
           { minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE },
         );
-        if (results.length === 0) {
-          skipped += 1;
-        } else {
-          stored += results.length;
-          for (const result of results) {
-            affectedQuestionIds.add(result.questionId);
-          }
-        }
+        // A low-confidence Unclear response is an audit attempt only.
+        // Count the persisted links for these exact article/question/month tuples.
+        classificationAttempts += results.length;
+        const linked = results.length === 0 ? [] : await options.db.articleStance.findMany({
+          where: {
+            articleId,
+            OR: results.map(({ questionId, month }) => ({
+              questionId, articleAnalysisAttempt: { month },
+            })),
+          },
+          select: { questionId: true },
+        });
+        if (linked.length === 0) skipped += 1;
+        stored += linked.length;
+        for (const { questionId } of linked) affectedQuestionIds.add(questionId);
         await context.heartbeat();
       }
 
@@ -423,6 +431,8 @@ export function createProductionStageAdapters(
           ...metrics,
           attempted: selectedIds.length,
           noQuestionMatch,
+          classificationAttempts,
+          unlinkedAttempts: classificationAttempts - stored,
           stored,
           skipped,
           processed: stored,
