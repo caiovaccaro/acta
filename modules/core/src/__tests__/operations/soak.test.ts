@@ -22,6 +22,18 @@ function day(overrides: Partial<SoakDayMetrics> & { day: string }): SoakDayMetri
 describe('soak report validation', () => {
   const now = new Date('2026-10-12T12:00:00.000Z');
 
+  it('requires the weekly digest and consolidated results without daily receipts', () => {
+    const days = ['05', '06', '07', '08', '09', '10', '11'].map((part) =>
+      day({ day: '2026-10-' + part, receiptSent: false }));
+    const editorial = { acceptedKeys: new Set(['weekly/2026-10-05']), pendingResults: 0 };
+    expect(evaluateSoak({ days, now, editorial }).recommendation).toBe('steady');
+    editorial.pendingResults = 1;
+    expect(evaluateSoak({ days, now, editorial }).reason).toBe('pending_editorial_results');
+    editorial.pendingResults = 0;
+    editorial.acceptedKeys.clear();
+    expect(evaluateSoak({ days, now, editorial }).email.daysMissingReceipt).toEqual(['2026-10-05']);
+  });
+
   it('projects monthly cost and passes a clean seven-day fixture', () => {
     expect(projectMonthlyUsd('0.700000')).toBe('3.000000');
     const days = ['05', '06', '07', '08', '09', '10', '11'].map((part) => day({

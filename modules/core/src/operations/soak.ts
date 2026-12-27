@@ -1,3 +1,4 @@
+import { weekKey } from './editorialWeek';
 import { formatMicrosAsUsd, LEDGER_ZERO, parseDecimalToMicros } from '../llm/usageLedger';
 import { STALE_FRESHNESS_MS } from './health';
 
@@ -26,7 +27,7 @@ export interface SoakReport {
   countedDays: string[];
   freshness: { status: 'pass' | 'fail'; lastFinishedAt?: string; ageMs?: number };
   reliability: { status: 'pass' | 'fail'; unrecoveredFailures: number };
-  email: { status: 'pass' | 'fail'; daysMissingReceipt: string[] };
+  email: { status: 'pass' | 'fail'; daysMissingReceipt: string[]; pendingResults?: number };
   cost: {
     status: 'pass' | 'fail';
     observedSevenDayUsd: string;
@@ -47,6 +48,7 @@ export function projectMonthlyUsd(sevenDayUsd: string): string {
 export function evaluateSoak(input: {
   days: SoakDayMetrics[];
   now: Date;
+  editorial?: { acceptedKeys: Set<string>; pendingResults: number };
 }): SoakReport {
   const unrecoveredFailures = input.days.filter((day) => {
     return (day.status === 'failed_terminal' || day.status === 'failed_recoverable')
@@ -54,9 +56,10 @@ export function evaluateSoak(input: {
   }).length;
   const completed = input.days.filter((day) => day.status === 'completed' || day.recovered);
   const countedDays = uniqueDays(completed).sort();
-  const daysMissingReceipt = countedDays.filter((day) => {
-    return !completed.some((row) => row.day === day && row.receiptSent);
-  });
+  const daysMissingReceipt = input.editorial
+    ? [...new Set(countedDays.map((day) => weekKey(new Date(day))))]
+      .filter((key) => !input.editorial!.acceptedKeys.has(key)).map((key) => key.slice('weekly/'.length))
+    : countedDays.filter((day) => !completed.some((row) => row.day === day && row.receiptSent));
   let observedMicros = LEDGER_ZERO;
   for (let i = 0; i < completed.length; i += 1) {
     observedMicros += parseDecimalToMicros(completed[i].estimatedCostUsd);
@@ -67,7 +70,8 @@ export function evaluateSoak(input: {
   const ageMs = lastFinished ? input.now.getTime() - new Date(lastFinished).getTime() : undefined;
   const freshnessPass = typeof ageMs === 'number' && ageMs <= SOAK_FRESHNESS_MS;
   const reliabilityPass = unrecoveredFailures === 0 && countedDays.length >= SOAK_REQUIRED_DAYS;
-  const emailPass = daysMissingReceipt.length === 0 && countedDays.length >= SOAK_REQUIRED_DAYS;
+  const emailPass = daysMissingReceipt.length === 0 && !input.editorial?.pendingResults
+    && countedDays.length >= SOAK_REQUIRED_DAYS;
   const costPass = parseDecimalToMicros(projectedMonthlyUsd) <= parseDecimalToMicros(MONTHLY_OPERATING_CEILING_USD);
   const recommendation = freshnessPass && reliabilityPass && emailPass && costPass
     ? 'steady'
@@ -78,7 +82,7 @@ export function evaluateSoak(input: {
   } else if (!freshnessPass) {
     reason = 'freshness_older_than_48h';
   } else if (!emailPass) {
-    reason = 'missing_receipts';
+    reason = input.editorial?.pendingResults ? 'pending_editorial_results' : 'missing_receipts';
   } else if (!costPass) {
     reason = 'projected_monthly_cost_exceeds_ceiling';
   }
@@ -86,7 +90,8 @@ export function evaluateSoak(input: {
     countedDays,
     freshness: { status: freshnessPass ? 'pass' : 'fail', lastFinishedAt: lastFinished, ageMs },
     reliability: { status: reliabilityPass ? 'pass' : 'fail', unrecoveredFailures },
-    email: { status: emailPass ? 'pass' : 'fail', daysMissingReceipt },
+    email: { status: emailPass ? 'pass' : 'fail', daysMissingReceipt,
+      ...(input.editorial ? { pendingResults: input.editorial.pendingResults } : {}) },
     cost: {
       status: costPass ? 'pass' : 'fail',
       observedSevenDayUsd,

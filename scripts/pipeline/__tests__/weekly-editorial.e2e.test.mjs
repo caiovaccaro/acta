@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
+import { loadSoakReport } from '../../../modules/db/src/pipeline/soak.ts';
 import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
 import { getCurrentVerdict } from '../../../apps/api/src/services/verdictsService.ts';
 import { createProductionStageAdapters } from '../productionAdapters.ts';
@@ -100,6 +101,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   visible = true;
   await Promise.all([send('2026-12-22T12:04Z'), send('2026-12-22T12:04Z')]);
   assert.equal(mail.size, 2);
+  const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: new Date('2026-12-30T12:00Z') });
+  assert.equal((await report()).email.pendingResults, 0);
   assert.match([...mail.values()][1], /Does fixture climate policy work/);
   assert.equal(await prisma.question.count(), 1);
   await run();
@@ -119,6 +122,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(invalid.question_validation.validated, 0);
   await run();
   assert.equal(attempts, 1);
+  assert.equal((await report()).email.pendingResults, 1);
   await send('2026-12-29T12:00Z');
   assert.equal(mail.size, 3);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);

@@ -2,11 +2,8 @@ import type { PrismaClient } from '@prisma/client';
 import { resolveNotificationConfig, sendResendEmail } from '../../modules/core/src/notifications/resend';
 import { pendingBatches } from './editorialCycle';
 
-export function weekKey(now: Date) {
-  const monday = new Date(now);
-  monday.setUTCDate(now.getUTCDate() - (now.getUTCDay() + 6) % 7);
-  return 'weekly/' + monday.toISOString().slice(0, 10);
-}
+import { weekKey } from '../../modules/core/src/operations/editorialWeek';
+export { weekKey };
 
 export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
   fetchImpl: typeof fetch = fetch) {
