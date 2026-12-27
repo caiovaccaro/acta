@@ -61,8 +61,9 @@ export async function processAndSaveArticle(
         }
         
         // Some publishers serve a missing-page template with an HTTP 200 response.
-        const title = articleData.title?.trim() ?? '';
-        if (/^(?:(?:error\s+)?404(?:\s*[:–—-]?\s*(?:page\s+)?not found)?|page not found)(?:\s+[|–—-]\s+.+)?$/i.test(title)) {
+        const missingPage = /^(?:(?:error\s+)?404(?:\s*[:–—-]?\s*(?:page\s+)?not found)?|page not found|página no encontrada|página não encontrada|this page (?:is unavailable|does not exist))(?:\s+[|–—-]\s+.+)?[.!]?$/i;
+        const heading = $('main h1, article h1, body > h1').first().text().trim();
+        if (missingPage.test(articleData.title?.trim()) || missingPage.test(heading)) {
             throw new Error('Article response is a missing-page template');
         }
 

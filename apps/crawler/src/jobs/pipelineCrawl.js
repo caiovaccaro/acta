@@ -9,7 +9,7 @@ import {
     resetStuckInProgressRequests,
 } from '@acta/db';
 import { cheerioRouter } from '../crawlers/articleCrawler.js';
-import { currentRssBatch, insertFreshCrawls } from '../rss/currentRssUrls.js';
+import { currentRssBatch, insertFreshCrawls, validCrawlUrl } from '../rss/currentRssUrls.js';
 
 Configuration.getGlobalConfig().set('persistStorage', false);
 Configuration.getGlobalConfig().set('storageClientOptions', {
@@ -102,6 +102,7 @@ export async function refreshDatabaseOutletFeeds() {
     const feedsFailed = requestedFeeds - feedsProcessed;
     // Preserve successful outlets during a partial outage, but surface total failure.
     if (feedsFailed && !feedsProcessed) throw new Error(`RSS refresh failed for ${feedsFailed} feed(s)`);
+    if (feedsFailed) console.warn(`RSS refresh completed with ${feedsFailed} failed feed(s) of ${requestedFeeds}`);
     const currentCrawlIds = await insertFreshCrawls(prisma, successfulBatches.flat(), normalizeUrl);
     return {
         outlets: outlets.length,
@@ -112,15 +113,21 @@ export async function refreshDatabaseOutletFeeds() {
     };
 }
 
-export async function extractClaimedCrawlRequests(claimedIds) {
+export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
+    if (claimedIds.some((id) => !currentIds.has(id))) {
+        throw new Error('Extraction claim outside current fetch');
+    }
     if (claimedIds.length === 0) {
         return { extracted: 0, failed: 0, unfinished: 0 };
     }
 
     const claimed = await prisma.crawlRequest.findMany({
-        where: { id: { in: claimedIds } },
+        where: { id: { in: claimedIds }, status: CrawlStatus.in_progress },
         include: { outlet: true },
     });
+    if (claimed.length !== claimedIds.length || claimed.some(({ url }) => !validCrawlUrl(url))) {
+        throw new Error('Invalid or inactive extraction claim');
+    }
     const articleRequests = claimed.map((request) => ({
         url: request.url,
         label: 'article',

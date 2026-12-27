@@ -88,6 +88,24 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
       });
       return { kind: 'completed' };
     };
+    // A partially failed refresh and a stale checkpoint must not authorize old work.
+    const refresh = adapters.rss_refresh.run;
+    adapters.rss_refresh.run = async (context) => {
+      const good = { url: fixture.baseUrl + '/feed.xml' };
+      await prisma.outlet.update({
+        where: { id: outletId }, data: { rssFeeds: [good, { url: fixture.baseUrl + '/blocked-feed' }] },
+      });
+      try {
+        const outcome = await refresh(context);
+        const old = await prisma.crawlRequest.findUniqueOrThrow({
+          where: { url: fixture.baseUrl + '/article-0' },
+        });
+        outcome.cursor = { currentCrawlIds: [...outcome.metrics.currentCrawlIds, old.id] };
+        return outcome;
+      } finally {
+        await prisma.outlet.update({ where: { id: outletId }, data: { rssFeeds: [good] } });
+      }
+    };
     // Newer than the claimed articles. One tests matching, the other classification.
     const extract = adapters.article_extraction.run;
     adapters.article_extraction.run = async (context) => {
@@ -130,6 +148,9 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     assert.equal(pending.attempts, 0);
     assert.equal(failed.status, 'failed');
     assert.equal(failed.attempts, 1);
+    assert.equal(metrics('rss_refresh').feedsProcessed, 1);
+    assert.equal(metrics('rss_refresh').feedsFailed, 1);
+    assert.equal(metrics('article_extraction').current, 2);
     assert.deepEqual(metrics('rss_refresh').currentCrawlIds, [rss.id]);
     assert.deepEqual(metrics('tavily_priority').currentCrawlIds, [tavily.id]);
     assert.deepEqual(metrics('article_extraction').claimedIds.toSorted(), [rss.id, tavily.id].sort());
@@ -191,14 +212,17 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
   it('rejects HTTP and soft 404 pages without storing articles or leaving open claims', async () => {
     const { extractClaimedCrawlRequests } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
     const claims = await prisma.crawlRequest.createManyAndReturn({
-      data: ['missing', 'soft-missing'].map((path) => ({
+      data: ['missing', 'soft-missing', 'generic-missing'].map((path) => ({
         outletId, url: fixture.baseUrl + '/' + path, status: 'in_progress', attempts: 3,
       })),
     });
     const ids = claims.map(({ id }) => id);
-    const result = await extractClaimedCrawlRequests(ids);
+    await assert.rejects(extractClaimedCrawlRequests(ids, new Set()), /outside current fetch/);
+    const result = await extractClaimedCrawlRequests(ids, new Set(ids));
     assert.equal(result.extracted, 0);
-    assert.equal(result.failed, 2);
+    assert.equal(result.failed, 3);
+    const generic = await prisma.crawlRequest.findUniqueOrThrow({ where: { url: fixture.baseUrl + '/generic-missing' } });
+    assert.match(generic.errorMessage, /missing-page template/);
     assert.equal(await prisma.article.count({ where: { crawlRequestId: { in: ids } } }), 0);
     const soft = await prisma.crawlRequest.findUniqueOrThrow({ where: { url: fixture.baseUrl + '/soft-missing' } });
     assert.match(soft.errorMessage, /missing-page template/);

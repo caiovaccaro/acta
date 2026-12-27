@@ -34,6 +34,12 @@ export async function startFixtureServer() {
       return;
     }
 
+    if (request.url === '/generic-missing') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end('<html><head><title>News daily</title></head><body><main><h1>Page not found</h1><p>Try our home page.</p></main></body></html>');
+      return;
+    }
+
     if (request.url === '/missing' || request.url === '/soft-missing') {
       const soft = request.url === '/soft-missing';
       const title = soft ? '404 Not Found' : 'Unavailable story';

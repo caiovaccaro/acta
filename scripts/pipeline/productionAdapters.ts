@@ -30,7 +30,7 @@ import {
   MAX_RETRY_ATTEMPTS,
 } from '../../modules/db/src/repositories/crawlRequestRepository';
 import { normalizeUrl } from '../../modules/db/src/utils/urlNormalizer';
-import { insertFreshCrawls } from '../../apps/crawler/src/rss/currentRssUrls.js';
+import { insertFreshCrawls, validCrawlUrl } from '../../apps/crawler/src/rss/currentRssUrls.js';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -55,6 +55,9 @@ function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'cur
 }
 
 async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
+  const run = await db.pipelineRun.findUniqueOrThrow({
+    where: { id: runId }, select: { createdAt: true },
+  });
   const stages = await db.pipelineStageRun.findMany({
     where: {
       pipelineRunId: runId,
@@ -70,7 +73,12 @@ async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<
       ids.add(id);
     }
   }
-  return ids;
+  // A stale checkpoint cannot authorize a pending row from an earlier run.
+  const current = await db.crawlRequest.findMany({
+    where: { id: { in: [...ids] }, createdAt: { gte: run.createdAt } },
+    select: { id: true, url: true },
+  });
+  return new Set(current.filter(({ url }) => validCrawlUrl(url)).map(({ id }) => id));
 }
 
 async function currentRunArticles(db: PrismaClient, runId: string) {
@@ -261,7 +269,7 @@ export function createProductionStageAdapters(
         }
         claimedIds.push(...batchIds);
         allocatedItems.push(...allocated);
-        const extraction = await helpers.extractClaimedCrawlRequests(batchIds);
+        const extraction = await helpers.extractClaimedCrawlRequests(batchIds, currentIds);
         stored += extraction.extracted;
         failed += extraction.failed;
         await context.heartbeat();

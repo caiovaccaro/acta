@@ -12,7 +12,7 @@ test('production extraction skips exhausted retries and keeps claiming fetchable
   assert.match(adapters, /MAX_RETRY_ATTEMPTS/);
   assert.match(adapters, /crawl\.attempts < MAX_RETRY_ATTEMPTS/);
   assert.match(adapters, /while \(stored < cap && claimedIds\.length < claimBudget\)/);
-  assert.match(adapters, /extractClaimedCrawlRequests\(batchIds\)/);
+  assert.match(adapters, /extractClaimedCrawlRequests\(batchIds, currentIds\)/);
   assert.match(crawl, /attempts >= MAX_RETRY_ATTEMPTS/);
   assert.match(crawl, /CrawlStatus\.failed/);
   assert.match(crawl, /CrawlStatus\.pending/);
