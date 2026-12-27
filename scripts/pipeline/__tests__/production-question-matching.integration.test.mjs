@@ -65,7 +65,8 @@ describeDatabase('production question matching integration', () => {
         } },
         trigger: 'manual',
         status: 'running',
-        startedAt: new Date(article.extractedAt.getTime() - 1000),
+        createdAt: new Date(article.extractedAt.getTime() - 1000),
+        startedAt: new Date(article.extractedAt.getTime() + 1000),
       },
     });
     runId = run.id;

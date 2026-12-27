@@ -87,7 +87,9 @@ async function currentRunArticles(db: PrismaClient, runId: string) {
     where: { id: runId },
     select: { startedAt: true, createdAt: true },
   });
-  const cutoff = run?.startedAt ?? run?.createdAt;
+  // A resumed slice refreshes startedAt. Keep the original run boundary
+  // so its earlier extraction claims remain available after a restart.
+  const cutoff = run?.createdAt ?? run?.startedAt;
   if (!cutoff) return null;
   const stages = await db.pipelineStageRun.findMany({
     where: { pipelineRunId: runId, stage: 'article_extraction' },

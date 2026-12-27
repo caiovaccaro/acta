@@ -137,6 +137,9 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
         ...context, heartbeat: async () => { throw new Error('fixture interruption'); },
       }), /fixture interruption/);
       assert.equal(paidPairs, 2);
+      await prisma.pipelineRun.update({
+        where: { id: context.runId }, data: { startedAt: new Date() },
+      });
       return classify(context);
     };
     const result = await runPipelineSlice({
