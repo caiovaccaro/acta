@@ -57,7 +57,7 @@ export function evaluateSoak(input: {
   const completed = input.days.filter((day) => day.status === 'completed' || day.recovered);
   const countedDays = uniqueDays(completed).sort();
   const daysMissingReceipt = input.editorial
-    ? [...new Set(countedDays.map((day) => weekKey(new Date(day))))]
+    ? Array.from(new Set(countedDays.map((day) => weekKey(new Date(day)))))
       .filter((key) => !input.editorial!.acceptedKeys.has(key)).map((key) => key.slice('weekly/'.length))
     : countedDays.filter((day) => !completed.some((row) => row.day === day && row.receiptSent));
   let observedMicros = LEDGER_ZERO;
