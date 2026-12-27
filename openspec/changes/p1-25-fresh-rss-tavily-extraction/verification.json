@@ -4,7 +4,7 @@
   "changeId": "p1-25-fresh-rss-tavily-extraction",
   "openSpecCommand": "npx openspec validate p1-25-fresh-rss-tavily-extraction --strict --no-interactive",
   "tests": {
-    "unit": "npm run test:p1-25:unit",
+    "unit": "npm run test:p1-25:unit && node --test scripts/governance/__tests__/adversarial.test.mjs",
     "integration": "npm run test:p1-25:integration",
     "e2e": "npm run test:p1-25:e2e",
     "regression": "npm run test:p1-25:regression"
@@ -13,6 +13,10 @@
     "openspec/changes/p1-25-fresh-rss-tavily-extraction/specs/fresh-rss-tavily-extraction/spec.md"
   ],
   "evidenceFiles": [
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/specs/fresh-rss-tavily-extraction/spec.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/design.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/proposal.md",
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction/tasks.md",
     ".github/workflows/linux-ci.yml",
     "apps/crawler/src/jobs/pipelineCrawl.js",
     "apps/crawler/src/rss/handler.js",
@@ -23,15 +27,15 @@
     "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
     "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
     "scripts/pipeline/__tests__/fixtureServer.mjs",
-    "openspec/changes/p1-25-fresh-rss-tavily-extraction/proposal.md",
-    "openspec/changes/p1-25-fresh-rss-tavily-extraction/design.md",
-    "openspec/changes/p1-25-fresh-rss-tavily-extraction/tasks.md",
-    "openspec/changes/p1-25-fresh-rss-tavily-extraction/specs/fresh-rss-tavily-extraction/spec.md",
     "openspec/changes/p1-25-fresh-rss-tavily-extraction/verification.json",
     "scripts/governance/__tests__/fixtures/cai-269.md",
-    "package.json"
+    "package.json",
+    "scripts/governance/adversarial.mjs",
+    "scripts/governance/run-adversarial-review.mjs",
+    "scripts/governance/__tests__/adversarial.test.mjs"
   ],
   "trackedPaths": [
+    "openspec/changes/p1-25-fresh-rss-tavily-extraction",
     ".github/workflows/linux-ci.yml",
     "apps/crawler/src/jobs/pipelineCrawl.js",
     "apps/crawler/src/rss/handler.js",
@@ -42,9 +46,11 @@
     "scripts/pipeline/__tests__/exhausted-crawl-retries.integration.test.mjs",
     "scripts/pipeline/__tests__/production-question-matching.integration.test.mjs",
     "scripts/pipeline/__tests__/fixtureServer.mjs",
-    "openspec/changes/p1-25-fresh-rss-tavily-extraction",
     "scripts/governance/__tests__/fixtures/cai-269.md",
-    "package.json"
+    "package.json",
+    "scripts/governance/adversarial.mjs",
+    "scripts/governance/run-adversarial-review.mjs",
+    "scripts/governance/__tests__/adversarial.test.mjs"
   ],
   "reportPath": "governance-reports/CAI-269.json"
 }

@@ -26,6 +26,8 @@ test('bounds untrusted diff input', () => {
   });
   assert.ok(prompt.length < MAX_REVIEW_INPUT_CHARS + 1_000);
   assert.match(prompt, /untrusted evidence/);
+  assert.ok(prompt.includes('{"verdict":"pass","findings":[]}'));
+  assert.ok(prompt.includes('{"verdict":"fail","findings":[{'));
 });
 
 test('accepts a structured passing review', async () => {
@@ -55,7 +57,7 @@ test('preserves a structured blocking finding', async () => {
   assert.equal(review.findings.length, 1);
 });
 
-test('rejects malformed, contradictory, and missing-secret reviews', async () => {
+test('rejects malformed and missing-secret reviews', async () => {
   await assert.rejects(
     requestAdversarialReview({
       apiKey: 'fixture-key',
@@ -64,12 +66,35 @@ test('rejects malformed, contradictory, and missing-secret reviews', async () =>
     }),
     /malformed JSON/,
   );
-  assert.throws(
-    () => parseReview('{"verdict":"pass","findings":[{"severity":"blocking","title":"x","evidence":"x","requiredFix":"x"}]}'),
-    /contradictory/,
-  );
   await assert.rejects(
     requestAdversarialReview({ apiKey: '', prompt: 'review' }),
     /OPENAI_API_KEY is required/,
   );
+});
+
+test('contradictions fail closed and preserve only validated fields in the job summary', () => {
+  const finding = {
+    severity: 'blocking', title: 'Gate bypass\n# injected', evidence: 'gate.js',
+    requiredFix: 'Fail closed', extra: 'omit this',
+  };
+  assert.throws(
+    () => parseReview(JSON.stringify({ verdict: 'pass', findings: [finding] })),
+    (error) => {
+      assert.match(error.message, /contradictory/);
+      assert.doesNotMatch(error.message, /Gate bypass/);
+      const lines = error.details.reviewSummary.trimEnd().split('\n');
+      assert.equal(lines.length, 3);
+      assert.ok(lines[2].startsWith('    '));
+      assert.deepEqual(JSON.parse(lines[2]), {
+        title: finding.title, evidence: finding.evidence, requiredFix: finding.requiredFix,
+      });
+      return true;
+    },
+  );
+});
+
+test('invalid findings and a failure without evidence cannot pass', () => {
+  assert.throws(() => parseReview('null'), /invalid review shape/);
+  assert.throws(() => parseReview('{"verdict":"pass","findings":[{}]}'), /invalid finding/);
+  assert.throws(() => parseReview('{"verdict":"fail","findings":[]}'), /without a finding/);
 });

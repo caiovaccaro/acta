@@ -9,7 +9,7 @@ import {
     resetStuckInProgressRequests,
 } from '@acta/db';
 import { cheerioRouter } from '../crawlers/articleCrawler.js';
-import { currentRssUrls, resetCurrentRssUrls } from '../rss/currentRssUrls.js';
+import { currentRssBatch, insertFreshCrawls } from '../rss/currentRssUrls.js';
 
 Configuration.getGlobalConfig().set('persistStorage', false);
 Configuration.getGlobalConfig().set('storageClientOptions', {
@@ -54,35 +54,12 @@ export async function recoverStuckCrawlRequests(staleRequestThresholdMinutes = 6
     return resetStuckInProgressRequests(staleRequestThresholdMinutes);
 }
 
-async function pendingCrawlIdsForUrls(urls) {
-    const normalized = [];
-    for (const url of urls) {
-        try {
-            normalized.push(normalizeUrl(url));
-        } catch {
-            // Skip feed links that cannot be normalized.
-        }
-    }
-    if (normalized.length === 0) {
-        return [];
-    }
-    const pending = await prisma.crawlRequest.findMany({
-        where: {
-            status: CrawlStatus.pending,
-            url: { in: [...new Set(normalized)] },
-        },
-        select: { id: true },
-    });
-    return pending.map((request) => request.id);
-}
-
 export async function refreshDatabaseOutletFeeds() {
     await recoverStuckCrawlRequests();
-    resetCurrentRssUrls();
+    const candidates = [];
     const outlets = await prisma.outlet.findMany({
         orderBy: { name: 'asc' },
     });
-    const requestsBefore = await prisma.crawlRequest.count();
     let feedsProcessed = 0;
     let feedsFailed = 0;
 
@@ -103,7 +80,7 @@ export async function refreshDatabaseOutletFeeds() {
         }
         const rssCrawler = new CheerioCrawler({
             requestQueue: await openIsolatedQueue('rss'),
-            requestHandler: cheerioRouter,
+            requestHandler: (context) => currentRssBatch.run(candidates, () => cheerioRouter(context)),
             maxRequestsPerCrawl: rssRequests.length,
             additionalMimeTypes: ['application/rss+xml', 'application/atom+xml'],
             maxConcurrency: 5,
@@ -118,13 +95,12 @@ export async function refreshDatabaseOutletFeeds() {
         }
     }
 
-    const requestsAfter = await prisma.crawlRequest.count();
-    const currentCrawlIds = await pendingCrawlIdsForUrls(currentRssUrls());
+    const currentCrawlIds = await insertFreshCrawls(prisma, candidates, normalizeUrl);
     return {
         outlets: outlets.length,
         feedsProcessed,
         feedsFailed,
-        discovered: Math.max(0, requestsAfter - requestsBefore),
+        discovered: currentCrawlIds.length,
         currentCrawlIds,
     };
 }

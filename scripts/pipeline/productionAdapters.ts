@@ -27,9 +27,10 @@ import {
 import { createLlmBudgetGuard } from '../../modules/db/src/repositories/llmBudgetRepository';
 import { createLlmUsageSink } from '../../modules/db/src/repositories/llmUsageRepository';
 import {
-  createOrUpdateCrawlRequest,
   MAX_RETRY_ATTEMPTS,
 } from '../../modules/db/src/repositories/crawlRequestRepository';
+import { normalizeUrl } from '../../modules/db/src/utils/urlNormalizer';
+import { insertFreshCrawls } from '../../apps/crawler/src/rss/currentRssUrls.js';
 import { resolveMonthlyCeilingUsd } from '../../modules/core/src/llm/budget';
 
 const PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE = 0.2;
@@ -45,11 +46,11 @@ async function crawlHelpers() {
   return import('../../apps/crawler/src/jobs/pipelineCrawl.js');
 }
 
-function asIdList(value: unknown): string[] {
+function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'currentCrawlIds'): string[] {
   if (!value || typeof value !== 'object') {
     return [];
   }
-  const ids = (value as { currentCrawlIds?: unknown }).currentCrawlIds;
+  const ids = (value as Record<string, unknown>)[field];
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
 }
 
@@ -72,12 +73,21 @@ async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<
   return ids;
 }
 
-async function currentRunCutoff(db: PrismaClient, runId: string): Promise<Date | null> {
+async function currentRunArticles(db: PrismaClient, runId: string) {
   const run = await db.pipelineRun.findUnique({
     where: { id: runId },
     select: { startedAt: true, createdAt: true },
   });
-  return run?.startedAt ?? run?.createdAt ?? null;
+  const cutoff = run?.startedAt ?? run?.createdAt;
+  if (!cutoff) return null;
+  const stages = await db.pipelineStageRun.findMany({
+    where: { pipelineRunId: runId, stage: 'article_extraction' },
+    select: { metrics: true },
+  });
+  const claimedIds = stages.flatMap(({ metrics }) => asIdList(metrics, 'claimedIds'));
+  return claimedIds.length > 0
+    ? { crawlRequestId: { in: claimedIds }, extractedAt: { gte: cutoff } }
+    : null;
 }
 
 function outletDomainMap(
@@ -109,27 +119,17 @@ function outletDomainMap(
 
 async function enqueueCurrentTavilyCrawls(db: PrismaClient, runId: string): Promise<string[]> {
   const [signals, outlets] = await Promise.all([
-    db.trendSignal.findMany({ where: { pipelineRunId: runId } }),
+    db.trendSignal.findMany({
+      where: { pipelineRunId: runId, matchedArticleId: null, matchedCrawlRequestId: null },
+    }),
     db.outlet.findMany({ select: { id: true, rssFeeds: true } }),
   ]);
   const outletByDomain = outletDomainMap(outlets);
-  const ids: string[] = [];
-  for (const signal of signals) {
-    const domain = signal.domain.replace(/^www\./, '').toLowerCase();
-    const outletId = outletByDomain.get(domain);
-    if (!outletId) {
-      continue;
-    }
-    const crawl = await createOrUpdateCrawlRequest({
-      url: signal.url,
-      outletId,
-      status: 'pending',
-    });
-    if (crawl.status === 'pending') {
-      ids.push(crawl.id);
-    }
-  }
-  return ids;
+  const candidates = signals.flatMap((signal) => {
+    const outletId = outletByDomain.get(signal.domain.replace(/^www\./, '').toLowerCase());
+    return outletId ? [{ url: signal.url, outletId }] : [];
+  });
+  return insertFreshCrawls(db, candidates, normalizeUrl);
 }
 
 function createProductionLlmProvider(
@@ -293,12 +293,12 @@ export function createProductionStageAdapters(
   adapters.topic_matching = {
     stage: 'topic_matching',
     async run(context): Promise<StageOutcome> {
-      const cutoff = await currentRunCutoff(options.db, context.runId);
-      const articles = cutoff
+      const scope = await currentRunArticles(options.db, context.runId);
+      const articles = scope
         ? await options.db.article.findMany({
           where: {
             topicArticles: { none: {} },
-            extractedAt: { gte: cutoff },
+            ...scope,
           },
           orderBy: { extractedAt: 'desc' },
           take: Math.max(context.limits.maxNewArticles, 1),
@@ -323,11 +323,11 @@ export function createProductionStageAdapters(
   adapters.stance_classification = {
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
-      const cutoff = await currentRunCutoff(options.db, context.runId);
-      const eligibleArticles = cutoff
+      const scope = await currentRunArticles(options.db, context.runId);
+      const eligibleArticles = scope
         ? await options.db.article.findMany({
           where: {
-            extractedAt: { gte: cutoff },
+            ...scope,
             articleAnalysisAttempts: { none: {} },
             topicArticles: {
               some: {

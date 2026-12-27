@@ -12,28 +12,9 @@ describeDatabase('production question matching integration', () => {
   let topicId;
   let questionId;
   let articleId;
+  let runId;
 
   before(async () => {
-    const leftovers = await prisma.outlet.findMany({
-      where: { name: { startsWith: 'P1-23 Fixture Outlet' } },
-    });
-    for (const leftover of leftovers) {
-      const articles = await prisma.article.findMany({ where: { outletId: leftover.id } });
-      const articleIds = articles.map((article) => article.id);
-      await prisma.articleStance.deleteMany({ where: { articleId: { in: articleIds } } });
-      await prisma.articleAnalysisAttempt.deleteMany({ where: { articleId: { in: articleIds } } });
-      await prisma.topicArticle.deleteMany({ where: { articleId: { in: articleIds } } });
-      await prisma.article.deleteMany({ where: { outletId: leftover.id } });
-      await prisma.outlet.delete({ where: { id: leftover.id } });
-    }
-    const leftoverTopics = await prisma.topic.findMany({
-      where: { name: { startsWith: 'P1-23 climate overlap' } },
-    });
-    for (const leftover of leftoverTopics) {
-      await prisma.question.deleteMany({ where: { topicId: leftover.id } });
-      await prisma.topicArticle.deleteMany({ where: { topicId: leftover.id } });
-      await prisma.topic.delete({ where: { id: leftover.id } });
-    }
     const outlet = await prisma.outlet.create({
       data: {
         name: outletName,
@@ -58,9 +39,12 @@ describeDatabase('production question matching integration', () => {
       },
     });
     questionId = question.id;
+    const url = `https://fixture.example.invalid/p1-23-${Date.now()}`;
+    const crawl = await prisma.crawlRequest.create({ data: { url, outletId, status: 'done' } });
     const article = await prisma.article.create({
       data: {
-        url: `https://fixture.example.invalid/p1-23-${Date.now()}`,
+        url,
+        crawlRequestId: crawl.id,
         outletId,
         title: 'Climate change fight focuses on global warming',
         textContent: 'The fight against global warming depends on clean energy and whether countries can reduce emissions. This fixture article overlaps some question terms without repeating the full question.',
@@ -74,14 +58,17 @@ describeDatabase('production question matching integration', () => {
         articleId,
       },
     });
-    await prisma.pipelineRun.create({
+    const run = await prisma.pipelineRun.create({
       data: {
-        id: 'p123-integration',
+        stageRuns: { create: {
+          stage: 'article_extraction', status: 'completed', metrics: { claimedIds: [crawl.id] },
+        } },
         trigger: 'manual',
         status: 'running',
         startedAt: new Date(article.extractedAt.getTime() - 1000),
       },
     });
+    runId = run.id;
   });
 
   after(async () => {
@@ -100,7 +87,7 @@ describeDatabase('production question matching integration', () => {
     if (outletId) {
       await prisma.outlet.deleteMany({ where: { id: outletId } });
     }
-    await prisma.pipelineRun.deleteMany({ where: { id: 'p123-integration' } });
+    if (runId) await prisma.pipelineRun.delete({ where: { id: runId } });
     await prisma.$disconnect();
   });
 
@@ -123,7 +110,7 @@ describeDatabase('production question matching integration', () => {
     });
 
     const outcome = await adapters.stance_classification.run({
-      runId: 'p123-integration',
+      runId,
       stage: 'stance_classification',
       cursor: null,
       deadlineAt: new Date(Date.now() + 60_000),

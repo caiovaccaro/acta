@@ -9,9 +9,11 @@ and Tavily fetch instead of the historical crawl queue.
 
 ### Requirement: Production extraction uses the current fetch
 
-The system SHALL extract pending crawl requests that belong to the
-current RSS and Tavily fetch, and SHALL leave older pending crawl
-requests unused.
+RSS and Tavily SHALL pass only newly inserted request IDs to extraction.
+Topic matching and stance classification SHALL require this run's extraction
+claim and an extraction time at or after the run start (or creation time if
+the start is absent). A pass with blocking findings SHALL fail the review
+and report redacted findings in the GitHub job summary.
 
 #### Scenario: Unit — current fetch crawl IDs
 

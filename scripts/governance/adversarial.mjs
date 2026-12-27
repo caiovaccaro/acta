@@ -1,4 +1,4 @@
-import { ReadinessError } from './readiness.mjs';
+import { ReadinessError, redactCommandOutput } from './readiness.mjs';
 
 export const MAX_REVIEW_INPUT_CHARS = 80_000;
 
@@ -9,8 +9,11 @@ export function buildAdversarialPrompt({ issue, artifacts, diff }) {
     'Attempt to break the change against the Linear specification and OpenSpec artifacts.',
     'Inspect spec divergence, missing edge cases, conditional side effects, trust boundaries,',
     'secret exposure, cost bypasses, test gaps, and behavior not supported by evidence.',
-    'Return JSON only: {"verdict":"pass|fail","findings":[{"severity":"blocking","title":"...",',
-    '"evidence":"path/behavior","requiredFix":"..."}]}. Any credible defect is blocking.',
+    'Return JSON only. With no credible defect return exactly {"verdict":"pass","findings":[]}.',
+    'Any credible defect is blocking. With one or more findings always return verdict "fail":',
+    '{"verdict":"fail","findings":[{"severity":"blocking","title":"specific defect",',
+    '"evidence":"path and observed behavior","requiredFix":"concrete correction"}]}.',
+    'Never include placeholders, praise, nonblocking suggestions, or secret values.',
     '',
     'LINEAR ISSUE:',
     issue.slice(0, 20_000),
@@ -30,7 +33,7 @@ export function parseReview(content) {
   } catch {
     throw new ReadinessError('Adversarial provider returned malformed JSON');
   }
-  if (!['pass', 'fail'].includes(parsed.verdict) || !Array.isArray(parsed.findings)) {
+  if (!['pass', 'fail'].includes(parsed?.verdict) || !Array.isArray(parsed.findings)) {
     throw new ReadinessError('Adversarial provider returned an invalid review shape');
   }
   for (const finding of parsed.findings) {
@@ -44,7 +47,17 @@ export function parseReview(content) {
     }
   }
   if (parsed.verdict === 'pass' && parsed.findings.length > 0) {
-    throw new ReadinessError('Adversarial provider returned contradictory results');
+    // Indent as Markdown code and serialize only validated fields on a single line.
+    const diagnostics = parsed.findings.map(({ title, evidence, requiredFix }) =>
+      '    ' + JSON.stringify({
+        title: redactCommandOutput(title),
+        evidence: redactCommandOutput(evidence),
+        requiredFix: redactCommandOutput(requiredFix),
+      }),
+    ).join('\n');
+    throw new ReadinessError('Adversarial provider returned contradictory results', {
+      reviewSummary: `# Adversarial review failed: pass with blocking findings\n\n${diagnostics}\n`,
+    });
   }
   if (parsed.verdict === 'fail' && parsed.findings.length === 0) {
     throw new ReadinessError('Adversarial provider failed without a finding');

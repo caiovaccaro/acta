@@ -75,8 +75,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   const message = error instanceof Error ? error.message : 'Unknown adversarial review failure';
   process.stderr.write(`Adversarial review failed: ${message}\n`);
   process.exitCode = 1;
+  if (error instanceof ReadinessError && error.details.reviewSummary && process.env.GITHUB_STEP_SUMMARY) {
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, error.details.reviewSummary, 'utf8');
+  }
 });
