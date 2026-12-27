@@ -238,7 +238,6 @@ export function createProductionStageAdapters(
     stage: 'article_extraction',
     async run(context): Promise<StageOutcome> {
       const helpers = await crawlHelpers();
-      await helpers.recoverStuckCrawlRequests();
       const cap = context.limits.maxNewArticles;
       const claimBudget = Math.max(cap * MAX_RETRY_ATTEMPTS, cap);
       const attemptedIds = new Set<string>();
@@ -249,8 +248,18 @@ export function createProductionStageAdapters(
 
       const currentIds = await loadCurrentRunCrawlIds(options.db, context.runId);
 
+      if (!currentIds.size) {
+        return {
+          kind: 'completed', backlogRemaining: false,
+          metrics: {
+            ...poolMetrics([], []), reason: 'empty_current_fetch', claimed: 0,
+            claimsInProgress: 0, extracted: 0, stored: 0, failed: 0, current: 0, backlogRemaining: false,
+          },
+        };
+      }
+      await helpers.recoverStuckCrawlRequests();
       while (stored < cap && claimedIds.length < claimBudget) {
-        const catalog = await loadPriorityCatalog(options.db);
+        const catalog = await loadPriorityCatalog(options.db, [...currentIds]);
         catalog.crawls = catalog.crawls.filter(
           (crawl) => currentIds.has(crawl.id)
             && crawl.attempts < MAX_RETRY_ATTEMPTS

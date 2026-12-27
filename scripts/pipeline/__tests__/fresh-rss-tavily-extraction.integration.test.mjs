@@ -226,6 +226,37 @@ describeDatabase('fresh RSS and Tavily extraction integration', () => {
     }
   });
 
+  it('does not allocate historical work when this run has no discoveries', async () => {
+    const empty = await prisma.pipelineRun.create({ data: { trigger: 'manual', status: 'running' } });
+    try {
+      const adapters = createProductionStageAdapters({ db: prisma });
+      const outcome = await adapters.article_extraction.run({
+        runId: empty.id, limits: { maxNewArticles: 2 }, heartbeat: async () => {},
+      });
+      assert.equal(outcome.metrics.reason, 'empty_current_fetch');
+      assert.deepEqual(outcome.metrics.claimedIds, []);
+      assert.equal(outcome.backlogRemaining, false);
+    } finally {
+      await prisma.pipelineRun.delete({ where: { id: empty.id } });
+    }
+  });
+
+  it('gives overlapping workers one claim and releases it on preflight failure', async () => {
+    const { claimCrawlRequestsByIds } = await import('../../../modules/db/src/repositories/crawlRequestRepository.ts');
+    const { extractClaimedCrawlRequests } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
+    const { id } = await prisma.crawlRequest.create({
+      data: { outletId, url: 'invalid:fixture', status: 'pending' },
+    });
+    const workers = await Promise.all([
+      claimCrawlRequestsByIds([id], prisma), claimCrawlRequestsByIds([id], prisma),
+    ]);
+    assert.deepEqual(workers.flat(), [id]);
+    await assert.rejects(extractClaimedCrawlRequests([id], new Set([id])), /Invalid or inactive/);
+    const released = await prisma.crawlRequest.findUniqueOrThrow({ where: { id } });
+    assert.equal(released.status, 'pending');
+    assert.equal(released.attempts, 1);
+  });
+
   it('isolates concurrent refreshes and competing Tavily inserts across outlets', async () => {
     const { refreshDatabaseOutletFeeds } = await import('../../../apps/crawler/src/jobs/pipelineCrawl.js');
     const { insertFreshCrawls } = await import('../../../apps/crawler/src/rss/currentRssUrls.js');

@@ -9,7 +9,7 @@ import {
 import { domainFromUrl } from '../../../core/src/tavily/normalize';
 import { claimCrawlRequestsByIds } from '../repositories/crawlRequestRepository';
 
-export async function loadPriorityCatalog(db: PrismaClient) {
+export async function loadPriorityCatalog(db: PrismaClient, crawlIds?: string[]) {
   const [signals, topics, articles, crawls] = await Promise.all([
     db.trendSignal.findMany(),
     db.topic.findMany({ select: { id: true, name: true, moderationStatus: true } }),
@@ -20,7 +20,7 @@ export async function loadPriorityCatalog(db: PrismaClient) {
       },
     }),
     db.crawlRequest.findMany({
-      where: { status: 'pending' },
+      where: { status: 'pending', ...(crawlIds && { id: { in: crawlIds } }) },
     }),
   ]);
   return { signals, topics, articles, crawls };

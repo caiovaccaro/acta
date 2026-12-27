@@ -112,7 +112,7 @@ async function processRSSArticle(article, source, feedUrl, log, pushData, outlet
     
     // Skip if article link is empty
     if (!link) {
-        log.warning(`Skipping article with no link: ${title}`);
+        log.warning('Skipping article with no link');
         return { processed: false, reason: 'no_link' };
     }
 
@@ -124,7 +124,7 @@ async function processRSSArticle(article, source, feedUrl, log, pushData, outlet
     
     // Skip if already processed (check PostgreSQL)
     if (await isArticleProcessed(link)) {
-        log.info(`Skipping duplicate article: ${link.substring(0, 80)}...`);
+        log.info('Skipping duplicate article');
         return { processed: false, reason: 'duplicate' };
     }
     
@@ -150,7 +150,7 @@ async function processRSSArticle(article, source, feedUrl, log, pushData, outlet
         });
         return { processed: true };
     } catch (error) {
-        log.error(`Failed to save article to PostgreSQL: ${error.message}`);
+        log.error('Failed to save article to PostgreSQL');
         return { processed: false, reason: 'database_error' };
     }
 }
@@ -205,28 +205,11 @@ export async function processRSSFeed($parser, source, feedUrl, log, pushData, ou
     }
     
     if (!articles) {
-        log.warning(`No RSS/Atom items found in feed: ${feedUrl}`);
-        // Debug: Check what's actually in the feed
-        const items = $parser('item');
-        const entries = $parser('entry');
-        log.warning(`Debug: Found ${items.length} <item> elements and ${entries.length} <entry> elements`);
-        if (items.length > 0) {
-            const firstItem = $parser(items[0]);
-            log.warning(`Debug: First item HTML: ${firstItem.html()?.substring(0, 500)}`);
-        }
+        log.warning('No RSS/Atom items found in feed');
         return { detectedCount: 0, storedCount: 0, skippedCount: 0 };
     }
     
     log.info(`Found ${articles.length} articles in ${format} feed`);
-    
-    // Debug: Log first article to see if link is extracted correctly
-    if (articles.length > 0) {
-        const firstArticle = articles[0];
-        log.info(`Sample article: title="${firstArticle.title?.substring(0, 60)}", link="${firstArticle.link?.substring(0, 80)}"`);
-        if (!firstArticle.link) {
-            log.warning(`WARNING: First article has no link! Title: ${firstArticle.title}`);
-        }
-    }
     
     // Process articles (save RSS metadata to PostgreSQL)
     if (!outletId) {

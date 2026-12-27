@@ -27,7 +27,7 @@ const rssHandler = async (context) => {
     const outletConfig = request.userData?.outletConfig;
     const feedUrl = request.userData?.feedUrl || request.loadedUrl;
     
-    log.info(`Processing RSS feed from ${source}`, { url: feedUrl });
+    log.info('Processing RSS feed');
 
     // Get body content - for RSS/XML feeds, we need to load it manually with Cheerio
     // CheerioCrawler may not automatically parse XML, so context.$ might be undefined
@@ -60,7 +60,7 @@ const rssHandler = async (context) => {
     // Debug: Log feed content info
     if (!body || (typeof body === 'string' && body.length === 0)) {
         if (request.userData?.pipelineRefresh) throw new Error('Empty pipeline RSS response');
-        log.error(`RSS feed body is empty for ${source}: ${feedUrl}`);
+        log.error('RSS feed body is empty');
         log.error(`Context keys: ${Object.keys(context).join(', ')}`);
         if (context.response) {
             log.error(`Response status: ${context.response.status}, Content-Type: ${context.response.headers()?.['content-type']}`);
@@ -150,7 +150,7 @@ const articleHandler = async (context) => {
         const rssPubDate = request.userData?.rssPubDate || '';
         const articleUrl = context.loadedUrl || request.url;
         
-        log.info(`Extracting content from article: ${articleUrl.substring(0, 80)}...`);
+        log.info('Extracting article content');
         
         // Get outlet ID - either from outletConfig or userData
         let finalOutletId = outletId;
@@ -173,7 +173,7 @@ const articleHandler = async (context) => {
         }
         
         if (!finalOutletId) {
-            log.error(`No outlet ID available for article: ${articleUrl}`);
+            log.error('No outlet ID available for article');
             // Mark as failed if we have a crawlRequestId
             if (crawlRequestId) {
                 try {
@@ -185,8 +185,8 @@ const articleHandler = async (context) => {
                     );
                     log.error(`Marked crawl request ${crawlRequestId} as failed - no outlet ID`);
                 } catch (updateError) {
-                    log.error(`Failed to update crawl request status: ${updateError.message}`);
-                    throw updateError;
+                    log.error('Failed to persist crawl status');
+                    throw new Error('Failed to persist crawl status');
                 }
             }
             return;
@@ -206,8 +206,8 @@ const articleHandler = async (context) => {
                     );
                     log.error(`Marked crawl request ${crawlRequestId} as failed - no parser available`);
                 } catch (updateError) {
-                    log.error(`Failed to update crawl request status: ${updateError.message}`);
-                    throw updateError;
+                    log.error('Failed to persist crawl status');
+                    throw new Error('Failed to persist crawl status');
                 }
             }
             return;
@@ -240,11 +240,10 @@ const articleHandler = async (context) => {
         log.info(`✅ Successfully processed article from ${source}`);
     } catch (error) {
         const errorType = tagError(error);
-        recordError(source, errorType, error, {
+        recordError(source, errorType, new Error('Article processing failed'), {
             operation: 'article_processing',
-            articleUrl,
         });
-        log.error(`❌ Error extracting article ${articleUrl}:`, error.message);
+        log.error('Article extraction failed');
         
         // Update crawl request status to failed if we have a crawlRequestId
         if (crawlRequestId) {
@@ -253,18 +252,18 @@ const articleHandler = async (context) => {
                 await updateCrawlRequestStatus(
                     crawlRequestId,
                     CrawlStatus.failed,
-                    error.message || 'Unknown error during article processing'
+                    error.message === 'Article response is a missing-page template' ? error.message : 'Article processing failed'
                 );
             } catch (updateError) {
-                log.error(`Failed to update crawl request status: ${updateError.message}`);
-                throw updateError;
+                log.error('Failed to persist crawl status');
+                throw new Error('Failed to persist crawl status');
             }
         }
     }
     } catch (outerError) {
         // Catch any unhandled errors that occur outside the inner try-catch
         // This ensures the request is always marked as failed if something goes wrong
-        log.error(`❌ Unhandled error in article handler: ${outerError.message}`, outerError);
+        log.error('Unhandled article processing error');
         
         if (crawlRequestId) {
             try {
@@ -272,23 +271,24 @@ const articleHandler = async (context) => {
                 await updateCrawlRequestStatus(
                     crawlRequestId,
                     CrawlStatus.failed,
-                    `Unhandled error in article handler: ${outerError.message || 'Unknown error'}`
+                    'Unhandled article processing error'
                 );
                 log.error(`Marked crawl request ${crawlRequestId} as failed due to unhandled error`);
             } catch (updateError) {
-                log.error(`Failed to update crawl request status for unhandled error: ${updateError.message}`);
-                throw updateError;
+                log.error('Failed to persist crawl status');
+                throw new Error('Failed to persist crawl status');
             }
         }
         
-        // Re-throw to let Crawlee handle it
-        throw outerError;
+        // A recorded page failure is isolated. Persistence errors above still
+        // reach Crawlee and the batch reconciliation step.
+        if (!crawlRequestId) throw new Error('Article processing failed');
     }
 };
 
 // Default handler
 const defaultHandler = async ({ request, log }) => {
-    log.warning(`No handler for URL: ${request.url}`);
+    log.warning('No matching request handler');
 };
 
 // Register handlers

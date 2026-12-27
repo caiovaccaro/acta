@@ -94,7 +94,7 @@ export async function refreshDatabaseOutletFeeds() {
         try {
             await rssCrawler.run(rssRequests);
         } catch (error) {
-            console.error(`RSS refresh failed for ${outlet.name}:`, error.message);
+            console.error('RSS refresh failed for one outlet');
         }
     }
 
@@ -121,6 +121,18 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         return { extracted: 0, failed: 0, unfinished: 0 };
     }
 
+    let summary;
+    try {
+        await fetchClaimedArticles(claimedIds);
+    } finally {
+        // Queue initialization and fetch failures must also release this batch.
+        // Never rerun the network work when retrying database reconciliation.
+        summary = await reconcileClaims(claimedIds);
+    }
+    return summary;
+}
+
+async function fetchClaimedArticles(claimedIds) {
     const claimed = await prisma.crawlRequest.findMany({
         where: { id: { in: claimedIds }, status: CrawlStatus.in_progress },
         include: { outlet: true },
@@ -149,13 +161,22 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         requestHandlerTimeoutSecs: 60,
     });
 
-    try {
-        await articleCrawler.run(articleRequests);
-    } catch (error) {
-        console.error('Claimed article extraction completed partially:', error.message);
-    }
+    await articleCrawler.run(articleRequests);
+}
 
-    const unfinished = await prisma.crawlRequest.findMany({
+async function reconcileClaims(claimedIds) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            return await prisma.$transaction((tx) => releaseUnfinished(tx, claimedIds));
+        } catch {
+            if (attempt === 3) throw new Error('Extraction claim cleanup failed after three attempts');
+            await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+        }
+    }
+}
+
+async function releaseUnfinished(tx, claimedIds) {
+    const unfinished = await tx.crawlRequest.findMany({
         where: {
             id: { in: claimedIds },
             status: CrawlStatus.in_progress,
@@ -169,7 +190,7 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         .filter((request) => request.attempts < MAX_RETRY_ATTEMPTS)
         .map((request) => request.id);
     if (exhaustedIds.length > 0) {
-        await prisma.crawlRequest.updateMany({
+        await tx.crawlRequest.updateMany({
             where: { id: { in: exhaustedIds }, status: CrawlStatus.in_progress },
             data: {
                 status: CrawlStatus.failed,
@@ -178,13 +199,17 @@ export async function extractClaimedCrawlRequests(claimedIds, currentIds) {
         });
     }
     if (retryIds.length > 0) {
-        await prisma.crawlRequest.updateMany({
+        await tx.crawlRequest.updateMany({
             where: { id: { in: retryIds }, status: CrawlStatus.in_progress },
             data: { status: CrawlStatus.pending },
         });
     }
 
-    const grouped = await prisma.crawlRequest.groupBy({
+    return readClaimSummary(tx, claimedIds);
+}
+
+async function readClaimSummary(tx, claimedIds) {
+    const grouped = await tx.crawlRequest.groupBy({
         by: ['status'],
         where: { id: { in: claimedIds } },
         _count: true,
