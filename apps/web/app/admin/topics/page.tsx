@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   PointerSensor,
@@ -99,10 +99,15 @@ export default function AdminTopics() {
     })
   );
 
-  const { data: topics, isLoading } = useQuery({
+  const [showExcluded, setShowExcluded] = useState(false);
+  const { data: allTopics, isLoading } = useQuery({
     queryKey: ['admin-topics'],
     queryFn: fetchTopics,
   });
+
+  const topics = useMemo(() => allTopics?.filter((topic: any) =>
+    showExcluded || (!topic.exclusion && topic.moderationStatus !== 'rejected')
+  ), [allTopics, showExcluded]);
 
   const batchMutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: 'approve' | 'reject' }) =>
@@ -131,6 +136,7 @@ export default function AdminTopics() {
   useEffect(() => {
     if (topics) {
       setOrderedTopics(topics);
+      setSelectedIds(new Set());
     }
   }, [topics]);
 
@@ -189,6 +195,15 @@ export default function AdminTopics() {
           + New Topic
         </Link>
       </div>
+
+      <label className="mb-4 flex items-center gap-2 text-sm text-text-muted">
+        <input type="checkbox" checked={showExcluded} onChange={(event) => {
+          setSelectedIds(new Set());
+          setOrderedTopics([]);
+          setShowExcluded(event.target.checked);
+        }} />
+        Show rejected and excluded topics
+      </label>
 
       {selectedIds.size > 0 && (
         <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
@@ -290,6 +305,7 @@ export default function AdminTopics() {
                           <td className="px-6 py-4">
                             <Link href={`/admin/topics/${topic.id}/edit`} className="font-medium text-text-main hover:text-primary-blue">
                               {topic.name}
+                              {topic.exclusion && <span className="ml-2 text-sm text-text-muted">Excluded · {topic.exclusion}</span>}
                             </Link>
                           </td>
                           <td className="px-6 py-4">

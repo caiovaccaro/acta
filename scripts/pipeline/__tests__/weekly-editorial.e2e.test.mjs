@@ -77,10 +77,19 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const first = await run();
   assert.equal(first.topic_discovery.discovered, 3);
   assert.equal(await prisma.question.count(), 0);
+  const hidden = ['Robbery investigation', 'Football championship', 'Fatal bus crash', 'The Gaza War'];
+  await prisma.topic.createMany({ data: [
+    { name: 'Israel Gaza war', moderationStatus: 'rejected' },
+    ...hidden.map((name) => ({ name, moderationStatus: 'pending' })),
+  ] });
   const send = (time) => deliverEditorialMail(prisma, env, new Date(time), transport);
   await assert.rejects(send('2026-12-21T10:00Z'), /not confirmed/);
   await Promise.all([send('2026-12-21T10:03Z'), send('2026-12-21T10:03Z')]);
   assert.equal(mail.size, 1);
+  const digest = await prisma.editorialMail.findUniqueOrThrow({ where: { key: 'weekly/2026-12-21' } });
+  assert.equal(digest.topicIds.length, names.length);
+  for (const name of hidden) assert.ok(!digest.body.includes(name));
+  assert.equal(await prisma.topic.count({ where: { name: { in: hidden }, moderationStatus: 'pending' } }), hidden.length);
   for (const name of names) assert.ok([...mail.values()][0].includes(name));
   await prisma.outlet.update({ where: { id: outlet.id }, data: { rssFeeds: [] } });
   await prisma.topic.update({ where: { name: names[0] }, data: { moderationStatus: 'approved' } });

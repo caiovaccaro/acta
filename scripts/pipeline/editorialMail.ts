@@ -1,3 +1,4 @@
+import { topicExclusion } from '../../modules/core/src/analysis/topicDiscovery';
 import type { PrismaClient } from '@prisma/client';
 import { resolveNotificationConfig, sendResendEmail } from '../../modules/core/src/notifications/resend';
 import { pendingBatches } from './editorialCycle';
@@ -37,10 +38,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
   const batches = await pendingBatches(db);
   const week = weekKey(now);
   if (!(await db.editorialMail.findUnique({ where: { key: week } }))?.acceptedAt) {
-    const topics = await db.topic.findMany({
+    const rejected = await db.topic.findMany({ where: { moderationStatus: 'rejected' }, select: { name: true } });
+    const pending = await db.topic.findMany({
       where: { moderationStatus: 'pending' }, orderBy: { id: 'asc' },
       include: { topicArticles: { include: { article: { select: { url: true, outletId: true } } } } },
     });
+    const topics = pending.filter((topic) => !topicExclusion(topic, rejected));
     const lines = topics.map((topic) => {
       const articles = topic.topicArticles.map(({ article }) => article);
       const outlets = new Set(articles.map(({ outletId }) => outletId));

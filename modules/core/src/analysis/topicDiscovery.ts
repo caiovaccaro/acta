@@ -1,3 +1,4 @@
+import { excludedCategory } from './editorialExclusions';
 import type { Topic } from '@prisma/client';
 import type { LLMProvider, TopicDiscoveryResult } from '../llm/provider';
 import type { DiscoveredTopic } from '../llm/types';
@@ -23,12 +24,18 @@ export async function discoverTopics(
 ): Promise<DiscoveredTopic[]> {
   const { maxTopics = 10, confidenceThreshold = 0.6 } = config;
 
-  if (articles.length === 0) return [];
+  const eligible = articles.filter(({ title }) => !excludedCategory(title));
+  if (!eligible.length) return [];
 
-  const result: TopicDiscoveryResult = await llmProvider.discoverTopicsFromArticles(articles);
+  const ids = new Set(eligible.map(({ id }) => id));
+  const rejected = existingTopics.filter((topic) => topic.moderationStatus === 'rejected');
+  const result: TopicDiscoveryResult = await llmProvider.discoverTopicsFromArticles(eligible);
   const filtered = (result.topics || []).filter(
     (t) => (t.name?.trim()?.length ?? 0) > 0 && (t.confidence ?? 0) >= confidenceThreshold
-  );
+      && !topicExclusion(t, rejected)
+  ).map((topic) => ({
+    ...topic, articleIds: (topic.articleIds ?? []).filter((id) => ids.has(id)),
+  })).filter((topic) => topic.articleIds.length > 0);
 
   const deduped = deduplicateTopics(filtered, existingTopics, config);
   return deduped.slice(0, maxTopics);
@@ -75,15 +82,24 @@ export function deduplicateTopics(
   return results;
 }
 
-function matchDiscoveredTopic(
-  topic: DiscoveredTopic,
-  existing: Topic[],
+export function topicExclusion(
+  topic: { name: string; description?: string | null },
+  rejected: Array<Pick<Topic, 'name'>>,
+) {
+  return excludedCategory(topic.name) || excludedCategory(topic.description ?? '')
+    || (matchDiscoveredTopic(topic, rejected, { tokenOverlapThreshold: 0.7, fuzzyThreshold: 0.88 })
+      ? 'previously rejected' : null);
+}
+
+function matchDiscoveredTopic<T extends Pick<Topic, 'name'>>(
+  topic: { name: string },
+  existing: T[],
   config: { tokenOverlapThreshold: number; fuzzyThreshold: number }
-): { topic: Topic; confidence: number; reason: 'exact' | 'alias' | 'token_overlap' | 'fuzzy' } | null {
+): { topic: T; confidence: number; reason: 'exact' | 'alias' | 'token_overlap' | 'fuzzy' } | null {
   const normalized = normalizeTopicName(topic.name);
   if (!normalized) return null;
 
-  let best: { topic: Topic; confidence: number; reason: 'exact' | 'alias' | 'token_overlap' | 'fuzzy' } | null = null;
+  let best: { topic: T; confidence: number; reason: 'exact' | 'alias' | 'token_overlap' | 'fuzzy' } | null = null;
 
   for (const candidate of existing) {
     const candidateNormalized = normalizeTopicName(candidate.name);
