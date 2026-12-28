@@ -68,6 +68,11 @@ export async function PUT(
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
+      if (body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+        return NextResponse.json({ error: 'Question changed. Reload and review the latest version before saving.' }, { status: 409 });
+      }
+      // Validate explicit confirmation and the exact version the editor saw
+      // before the same transaction changes approval and activation.
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
@@ -76,7 +81,7 @@ export async function PUT(
       const question = await tx.question.update({
         where: {
           id: params.id,
-          updatedAt: current.updatedAt,
+          updatedAt: new Date(body.expectedUpdatedAt),
           topicId: current.topicId,
           validationStatus: current.validationStatus,
         },
@@ -86,7 +91,7 @@ export async function PUT(
           validationStatus: validationStatus || 'pending',
           isActive: isActive ?? false,
           ...(editorialApproval ? {
-            validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
+            validationResults: { ...review, editorialApproved: body.approveEditorialQuestion === true && isActive === true && validationStatus === 'validated' },
           } : {}),
           suggestions: suggestions || [],
           isFeatured: isFeatured ?? undefined,

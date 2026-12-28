@@ -2,6 +2,7 @@ interface DraftVersion {
   topicId: string;
   validationStatus: string;
   updatedAt: Date;
+  validationResults: unknown;
   topic: { moderationStatus: string };
 }
 
@@ -11,6 +12,14 @@ interface DraftEdit {
   approveEditorialQuestion?: unknown;
   validationStatus?: unknown;
   isActive?: unknown;
+}
+
+export function hasEditorialApprovalRecord(review: unknown): boolean {
+  return review !== null && typeof review === 'object' && !Array.isArray(review) && 'editorialApproved' in review;
+}
+
+export function editorialTopicIsLocked(current: { validationStatus: string; validationResults: unknown }): boolean {
+  return current.validationStatus === 'validated' && hasEditorialApprovalRecord(current.validationResults);
 }
 
 export function editorialUpdateError(body: unknown): string | null {
@@ -27,7 +36,7 @@ export function editorialDraftConflict(current: DraftVersion, edit: DraftEdit): 
   if (edit.expectedUpdatedAt !== current.updatedAt.toISOString()) {
     return 'Question changed. Reload and review the latest draft before saving.';
   }
-  if (current.validationStatus === 'validated' && edit.topicId && edit.topicId !== current.topicId) {
+  if (editorialTopicIsLocked(current) && edit.topicId && edit.topicId !== current.topicId) {
     return 'A validated draft cannot change topics. Create a new draft under the intended topic.';
   }
   if (edit.isActive === true && (

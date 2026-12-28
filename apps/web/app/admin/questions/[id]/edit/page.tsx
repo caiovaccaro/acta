@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { editorialTopicIsLocked } from '@/lib/editorialApproval';
 import { ExternalLink } from 'lucide-react';
 
 async function fetchQuestion(id: string) {
@@ -67,6 +68,9 @@ export default function EditQuestion() {
     }
   }, [question]);
 
+  const awaitingEditorialApproval = question?.validationStatus === 'validated'
+    && question.validationResults?.editorialApproved === false;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -79,7 +83,7 @@ export default function EditQuestion() {
         contextBlurb,
         validationStatus,
         topicId,
-        isActive,
+        isActive: awaitingEditorialApproval ? false : isActive,
         suggestions,
       });
       router.push('/admin/questions');
@@ -96,6 +100,7 @@ export default function EditQuestion() {
   };
 
   const handleTopicChange = async (nextTopicId: string) => {
+    if (editorialTopicIsLocked(question)) return;
     setTopicId(nextTopicId);
     if (!nextTopicId || nextTopicId === topicId) return;
     setIsSubmitting(true);
@@ -107,7 +112,7 @@ export default function EditQuestion() {
         contextBlurb,
         validationStatus,
         topicId: nextTopicId,
-        isActive,
+        isActive: awaitingEditorialApproval ? false : isActive,
         suggestions,
       });
       showToast('Topic of the question updated');
@@ -277,8 +282,7 @@ export default function EditQuestion() {
               </label>
               <select
                 value={topicId}
-                disabled={question.validationStatus === 'validated'
-                  && typeof question.validationResults?.editorialApproved === 'boolean'}
+                disabled={editorialTopicIsLocked(question)}
                 onChange={(e) => handleTopicChange(e.target.value)}
                 className="w-full px-4 py-2 border border-border-light rounded-lg focus:ring-2 focus:ring-primary-blue focus:border-transparent"
               >
@@ -291,15 +295,21 @@ export default function EditQuestion() {
             </div>
 
             <div>
-              <label className="flex items-center gap-2">
+              {!awaitingEditorialApproval && <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={isActive}
+                  disabled={isSubmitting}
                   onChange={(e) => setIsActive(e.target.checked)}
                   className="rounded border-border-light"
                 />
                 <span className="text-sm font-semibold text-text-main">Active</span>
-              </label>
+              </label>}
+              {awaitingEditorialApproval && (
+                <p className="mt-2 text-sm text-text-muted">
+                  This draft passed automated validation. Choose Approve &amp; Activate to record your decision.
+                </p>
+              )}
             </div>
 
             <div className="flex gap-4 pt-4 border-t border-border-light">
@@ -310,14 +320,14 @@ export default function EditQuestion() {
               >
                 {isSubmitting ? 'Updating...' : 'Update Question'}
               </button>
-              {reformulatedQuestion && (
+              {(awaitingEditorialApproval || reformulatedQuestion) && (
                 <button
                   type="button"
                   onClick={handleAccept}
                   disabled={isSubmitting}
                   className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
                 >
-                  Accept & Activate
+                  Approve &amp; Activate
                 </button>
               )}
               <button
@@ -358,6 +368,7 @@ export default function EditQuestion() {
                     expectedUpdatedAt: question.updatedAt,
                     questionText: reformulatedQuestion,
                     originalQuestionText: questionText,
+                    approveEditorialQuestion: true,
                     validationStatus: 'validated',
                     isActive: true,
                     suggestions,
