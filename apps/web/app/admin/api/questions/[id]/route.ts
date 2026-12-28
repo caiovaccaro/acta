@@ -68,6 +68,9 @@ export async function PUT(
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
+      if (body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+        return NextResponse.json({ error: 'Question changed. Reload and review the latest version before saving.' }, { status: 409 });
+      }
       // Validate explicit confirmation and the exact version the editor saw
       // before the same transaction changes approval and activation.
       if (editorialApproval) {
@@ -78,7 +81,7 @@ export async function PUT(
       const question = await tx.question.update({
         where: {
           id: params.id,
-          updatedAt: editorialApproval ? new Date(body.expectedUpdatedAt) : current.updatedAt,
+          updatedAt: new Date(body.expectedUpdatedAt),
           topicId: current.topicId,
           validationStatus: current.validationStatus,
         },
