@@ -3,8 +3,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-async function fetchArticles(offset: number, outletId?: string | null, topicId?: string | null) {
-  const params = new URLSearchParams({ limit: '50', offset: offset.toString() });
+async function fetchArticles(offset: number, sort: string, outletId?: string | null, topicId?: string | null) {
+  const params = new URLSearchParams({ limit: '50', offset: offset.toString(), sort });
   if (outletId) params.append('outletId', outletId);
   if (topicId) params.append('topicId', topicId);
   const res = await fetch(`/admin/api/articles?${params}`);
@@ -25,13 +25,14 @@ async function fetchTopics() {
 }
 
 export default function AdminArticles() {
+  const [sort, setSort] = useState('desc');
   const [offset, setOffset] = useState(0);
   const [selectedOutletId, setSelectedOutletId] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState('');
 
   const { data, isLoading } = useQuery({
-    queryKey: ['admin-articles', offset, selectedOutletId || null, selectedTopicId || null],
-    queryFn: () => fetchArticles(offset, selectedOutletId || null, selectedTopicId || null),
+    queryKey: ['admin-articles', offset, sort, selectedOutletId || null, selectedTopicId || null],
+    queryFn: () => fetchArticles(offset, sort, selectedOutletId || null, selectedTopicId || null),
   });
 
   const { data: outlets } = useQuery({
@@ -48,6 +49,15 @@ export default function AdminArticles() {
     <div>
       <h1 className="text-3xl font-black text-text-main mb-2">Articles Management</h1>
       <p className="text-text-muted mb-6">View and manage articles in the database</p>
+
+      <label className="mb-4 flex items-center gap-2 text-sm">
+        Sort articles by extraction date
+        <select value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
+          <option value="desc">Newest first</option>
+          <option value="asc">Oldest first</option>
+
+        </select>
+      </label>
 
       <div className="mb-4 flex gap-4">
         <div className="flex-1">

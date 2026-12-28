@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/prisma';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const verdicts = await prisma.verdict.findMany({
       where: {
@@ -10,7 +10,7 @@ export async function GET() {
           is: {},
         },
       },
-      orderBy: { month: 'desc' },
+      orderBy: [{ updatedAt: new URL(request.url).searchParams.get('sort') === 'asc' ? 'asc' : 'desc' }, { id: 'asc' }],
       include: {
         question: {
           include: {

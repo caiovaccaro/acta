@@ -45,7 +45,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       where: { moderationStatus: 'pending' }, orderBy: { id: 'asc' },
       include: { topicArticles: { include: { article: { select: { url: true, outletId: true } } } } },
     });
-    const topics = pending.filter((topic) => !topicExclusion(topic, rejected));
+    const weekStart = new Date(week.slice('weekly/'.length));
+    const topics = pending.filter((topic) => topic.createdAt >= weekStart && topic.createdAt <= now && !topicExclusion(topic, rejected));
+    const weeklyRuns = await db.pipelineRun.findMany({
+      where: { status: 'completed', finishedAt: { gte: weekStart, lte: now } },
+      select: { id: true }, orderBy: { finishedAt: 'asc' },
+    });
     const lines = topics.map((topic) => {
       const articles = topic.topicArticles.map(({ article }) => article);
       const outlets = new Set(articles.map(({ outletId }) => outletId));
@@ -55,12 +60,16 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       });
       return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
     });
-    const receipt = receiptRunId ? await buildEditorialReceipt(db, receiptRunId, config.publicUrl, config.adminUrl, topics) : undefined;
-    if (receipt) await send('run-receipt/' + receiptRunId, [], 'Acta production run results', receipt);
+    const receipts: string[] = [];
+    for (const run of weeklyRuns) {
+      receipts.push(await buildEditorialReceipt(db, run.id, config.publicUrl, config.adminUrl, topics));
+    }
+    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...receipts].join('\n\n') : undefined;
+    if (receipt && receiptRunId && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production activity this week', receipt);
     if (needsDigest) await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,
         ...batches.map(({ name }) => 'Approved, awaiting verified results: ' + name),
-        'Review topics: ' + config.adminUrl].join('\n\n'));
+        'Review topics: ' + config.adminUrl, ...(receipt ? [receipt] : [])].join('\n\n'));
   }
 
   const review = await db.question.findMany({

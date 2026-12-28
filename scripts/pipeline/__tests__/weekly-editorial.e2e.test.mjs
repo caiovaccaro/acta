@@ -102,12 +102,18 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     { name: 'Israel Gaza war', moderationStatus: 'rejected' },
     ...hidden.map((name) => ({ name, moderationStatus: 'pending' })),
   ] });
+  await prisma.topic.updateMany({
+    where: { name: { in: names } }, data: { createdAt: new Date('2026-12-21T09:00Z') },
+  });
+  await prisma.topic.create({ data: { name: 'Old pending fixture', moderationStatus: 'pending',
+    createdAt: new Date('2026-12-14T10:00Z') } });
   const send = (time) => deliverEditorialMail(prisma, env, new Date(time), transport);
   await assert.rejects(send('2026-12-21T10:00Z'), /not confirmed/);
   await Promise.all([send('2026-12-21T10:03Z'), send('2026-12-21T10:03Z')]);
   assert.equal(mail.size, 1);
   const digest = await prisma.editorialMail.findUniqueOrThrow({ where: { key: 'weekly/2026-12-21' } });
   assert.equal(digest.topicIds.length, names.length);
+  assert.ok(!digest.body.includes('Old pending fixture'));
   for (const name of hidden) assert.ok(!digest.body.includes(name));
   assert.equal(await prisma.topic.count({ where: { name: { in: hidden }, moderationStatus: 'pending' } }), hidden.length);
   for (const name of names) assert.ok([...mail.values()][0].includes(name));

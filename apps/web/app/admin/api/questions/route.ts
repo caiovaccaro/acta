@@ -175,11 +175,12 @@ export async function GET(request: Request) {
       },
     };
 
-    const orderBy = [
-      { isFeatured: 'desc' as const },
-      { featuredOrder: 'asc' as const },
-      { createdAt: 'desc' as const },
-    ];
+    const sort = new URL(request.url).searchParams.get('sort');
+    const byCreated = sort === 'created-desc' || sort === 'created-asc';
+    const direction = sort === 'created-asc' ? 'asc' as const : 'desc' as const;
+    const orderBy = byCreated
+      ? [{ createdAt: direction }, { id: 'asc' as const }]
+      : [{ isFeatured: 'desc' as const }, { featuredOrder: 'asc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
 
     if (!searchQuery) {
       const [questions, total] = await Promise.all([
@@ -221,10 +222,9 @@ export async function GET(request: Request) {
         return normalizedQuestion.includes(normalizedQuery) || score >= 0.58;
       })
       .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
+        if (!byCreated && b.score !== a.score) return b.score - a.score;
         return (
-          new Date(b.question.createdAt).getTime() -
-          new Date(a.question.createdAt).getTime()
+          (direction === 'asc' ? 1 : -1) * (a.question.createdAt.getTime() - b.question.createdAt.getTime())
         );
       });
 
