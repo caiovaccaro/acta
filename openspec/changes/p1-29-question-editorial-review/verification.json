@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "changeId": "p1-29-question-editorial-review",
+  "openSpecCommand": "npx openspec validate p1-29-question-editorial-review --strict --no-interactive",
+  "tests": {
+    "unit": "npm run test:governance:unit",
+    "integration": "npm run test:p1-25:integration",
+    "e2e": "npm run test:weekly-editorial && npm run test:p1-01:e2e",
+    "regression": "npm test"
+  },
+  "deltaSpecFiles": [
+    "openspec/changes/p1-29-question-editorial-review/specs/question-editorial-review/spec.md"
+  ],
+  "evidenceFiles": [
+    "openspec/changes/p1-29-question-editorial-review/design.md",
+    "openspec/changes/p1-29-question-editorial-review/proposal.md",
+    "openspec/changes/p1-29-question-editorial-review/specs/question-editorial-review/spec.md",
+    "openspec/changes/p1-29-question-editorial-review/tasks.md",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/editorialCycle.ts",
+    "scripts/pipeline/editorialMail.ts",
+    "scripts/pipeline/productionAdapters.ts",
+    "openspec/changes/p1-29-question-editorial-review/verification.json"
+  ],
+  "trackedPaths": [
+    "openspec/changes/p1-29-question-editorial-review/design.md",
+    "openspec/changes/p1-29-question-editorial-review/proposal.md",
+    "openspec/changes/p1-29-question-editorial-review/specs/question-editorial-review/spec.md",
+    "openspec/changes/p1-29-question-editorial-review/tasks.md",
+    "scripts/pipeline/__tests__/weekly-editorial.e2e.test.mjs",
+    "scripts/pipeline/editorialCycle.ts",
+    "scripts/pipeline/editorialMail.ts",
+    "scripts/pipeline/productionAdapters.ts",
+    "openspec/changes/p1-29-question-editorial-review/verification.json"
+  ],
+  "issue": "CAI-273",
+  "reportPath": "governance-reports/CAI-273.json"
+}
