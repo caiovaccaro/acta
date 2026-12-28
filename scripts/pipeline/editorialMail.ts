@@ -59,6 +59,22 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         'Review topics: ' + config.adminUrl].join('\n\n'));
   }
 
+  const review = await db.question.findMany({
+    where: { source: 'auto_discovered', isActive: false, validationStatus: 'validated',
+      validationResults: { path: ['editorialApproved'], equals: false },
+      topic: { moderationStatus: 'approved' } },
+    select: { id: true, questionText: true, topic: { select: { name: true } } },
+    orderBy: { id: 'asc' },
+  });
+  for (const question of review) {
+    if (!await db.question.count({ where: { id: question.id, isActive: false, validationStatus: 'validated',
+      validationResults: { path: ['editorialApproved'], equals: false },
+      topic: { moderationStatus: 'approved' } } })) continue;
+    const link = new URL('/admin/questions', config.adminUrl);
+    await send('question-review/' + question.id, [], 'Acta question ready for review',
+      [question.topic.name, question.questionText, link.href].join('\n\n'));
+  }
+
   for (const batch of new Set(batches.map(({ editorialBatchId }) => editorialBatchId))) {
     const topics = batches.filter(({ editorialBatchId }) => editorialBatchId === batch);
     const sections: string[] = [];
@@ -70,7 +86,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       const lines: string[] = [];
       for (const question of questions) {
         const verdict = question.verdicts[0];
-        if (!verdict) continue;
+        if (!verdict || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) continue;
         const evidence = await db.articleStance.findMany({
           where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
             article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },

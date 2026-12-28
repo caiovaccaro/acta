@@ -23,7 +23,10 @@ async function updateQuestion(id: string, data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to update question');
+  if (!res.ok) {
+    const result = await res.json().catch(() => null);
+    throw new Error(result?.error || 'Failed to update question');
+  }
   return res.json();
 }
 
@@ -32,7 +35,7 @@ export default function EditQuestion() {
   const params = useParams();
   const id = params?.id as string;
 
-  const { data: question, isLoading } = useQuery({
+  const { data: question, isLoading, refetch } = useQuery({
     queryKey: ['question', id],
     queryFn: () => fetchQuestion(id),
     enabled: !!id,
@@ -71,6 +74,7 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus,
@@ -98,6 +102,7 @@ export default function EditQuestion() {
     setError('');
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus,
@@ -119,9 +124,11 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus: 'validated',
+        approveEditorialQuestion: true,
         topicId,
         isActive: true,
         suggestions,
@@ -140,6 +147,7 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus: 'rejected',
@@ -201,7 +209,23 @@ export default function EditQuestion() {
         <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-border-light p-6 shadow-sm">
           {error && (
             <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-800">
-              {error}
+              <p>{error}</p>
+              {error.startsWith('Question changed.') && (
+                <button type="button" className="mt-2 underline" onClick={async () => {
+                  const { data, isSuccess } = await refetch();
+                  if (isSuccess) {
+                    setQuestionText(data.questionText || '');
+                    setContextBlurb(data.contextBlurb || '');
+                    setValidationStatus(data.validationStatus || 'pending');
+                    setTopicId(data.topicId || '');
+                    setIsActive(data.isActive || false);
+                    setSuggestions(data.suggestions || []);
+                    setError('');
+                  }
+                }}>
+                  Reload latest draft
+                </button>
+              )}
             </div>
           )}
 
@@ -253,6 +277,8 @@ export default function EditQuestion() {
               </label>
               <select
                 value={topicId}
+                disabled={question.validationStatus === 'validated'
+                  && typeof question.validationResults?.editorialApproved === 'boolean'}
                 onChange={(e) => handleTopicChange(e.target.value)}
                 className="w-full px-4 py-2 border border-border-light rounded-lg focus:ring-2 focus:ring-primary-blue focus:border-transparent"
               >
@@ -329,6 +355,7 @@ export default function EditQuestion() {
                 setError('');
                 try {
                   await updateQuestion(id, {
+                    expectedUpdatedAt: question.updatedAt,
                     questionText: reformulatedQuestion,
                     originalQuestionText: questionText,
                     validationStatus: 'validated',

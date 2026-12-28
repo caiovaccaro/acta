@@ -78,9 +78,10 @@ export function installEditorialStages(
     const batches = await pendingBatches(db);
     const topics = await db.topic.findMany({
       where: {
-        id: { in: batches.map(({ id }) => id) }, moderationStatus: 'approved',
+        moderationStatus: 'approved',
+        OR: [{ id: { in: batches.map(({ id }) => id) } }, { topicArticles: { some: { article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } } } }],
         topicArticles: { some: { questionRunId: null } },
-        questions: { none: { OR: [{ isActive: true }, { validationStatus: 'pending' }] } },
+        questions: { none: { OR: [{ isActive: true }, { validationStatus: { in: ['pending', 'validated'] } }] } },
       },
       orderBy: { updatedAt: 'asc' }, take: Math.min(5, context.limits.maxAnalysisArticles),
       include: { questions: true, topicArticles: { include: { article: true }, orderBy: [{ questionRunId: { sort: 'asc', nulls: 'first' } }, { assignedAt: 'desc' }], take: 8 } },
@@ -104,7 +105,7 @@ export function installEditorialStages(
             topicId: topic.id, questionText: question.questionText.trim(), source: 'auto_discovered',
             discoveredAt: new Date(), discoveredFromArticles: evidence.map(({ id }) => id),
             sourceArticlesCount: evidence.length, confidence: question.confidence,
-            isActive: false, validationStatus: 'pending',
+            isActive: false, validationStatus: 'pending', validationResults: { editorialApproved: false },
           } });
           discovered++;
         }
@@ -117,7 +118,7 @@ export function installEditorialStages(
   adapters.question_validation.run = async (context) => {
     const questions = await db.question.findMany({
       where: {
-        topic: { editorialBatchId: { not: null }, moderationStatus: 'approved' },
+        topic: { moderationStatus: 'approved' },
         source: 'auto_discovered', validationStatus: 'pending', isActive: false,
       },
       include: { topic: true }, orderBy: { createdAt: 'asc' }, take: Math.min(10, context.limits.maxAnalysisArticles),
@@ -133,8 +134,8 @@ export function installEditorialStages(
       const saved = await db.question.updateMany({
         where: { id: question.id, validationStatus: 'pending', topic: { moderationStatus: 'approved' } },
         data: {
-          validationStatus: valid ? 'validated' : 'needs_reformulation', isActive: valid,
-          validationResults: { checks: result.checks.map(({ name, passed }) => ({ name, passed })),
+          validationStatus: valid ? 'validated' : 'needs_reformulation', isActive: false,
+          validationResults: { editorialApproved: false, checks: result.checks.map(({ name, passed }) => ({ name, passed })),
             overallConfidence: result.overallConfidence },
         },
       });

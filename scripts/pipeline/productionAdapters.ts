@@ -356,6 +356,10 @@ export function createProductionStageAdapters(
     },
   };
 
+  const awaitsEditorialApproval = (review: unknown) =>
+    review != null && typeof review === 'object' && 'editorialApproved' in review
+    && review.editorialApproved !== true;
+
   adapters.stance_classification = {
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
@@ -365,11 +369,15 @@ export function createProductionStageAdapters(
       const cap = context.limits.maxAnalysisArticles;
       // Reserve the first slots for evidence retained across the moderation delay.
       // A full feed must not starve an approval. Reuse saved attempts on restart.
-      const retained = approved.length ? await options.db.article.findMany({
+      const retained = weekly ? await options.db.article.findMany({
         where: { topicArticles: { some: { topic: {
-          id: { in: approved.map(({ id }) => id) }, moderationStatus: 'approved',
+          moderationStatus: 'approved',
           questions: { some: { isActive: true, validationStatus: 'validated' } },
-        }, OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] } } },
+        }, AND: [
+          { OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] },
+          { OR: [{ topicId: { in: approved.map(({ id }) => id) } },
+            { article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } }] },
+        ] } } },
         orderBy: [{ extractedAt: 'asc' }, { id: 'asc' }], take: cap + 1,
       }) : [];
       const fresh = scope && retained.length <= cap ? await options.db.article.findMany({
@@ -394,6 +402,7 @@ export function createProductionStageAdapters(
       let stored = 0;
       let skipped = 0;
       let noQuestionMatch = 0;
+      const blockedEditorialQuestions = new Set<string>();
       let classificationAttempts = 0;
       const affectedQuestionIds = new Set<string>();
 
@@ -417,7 +426,8 @@ export function createProductionStageAdapters(
           orderBy: { id: 'asc' },
           include: { topic: true },
         });
-        const matches = await matchArticleToQuestions(article, questions, {
+        const eligibleQuestions = weekly ? questions.filter((question) => !awaitsEditorialApproval(question.validationResults)) : questions;
+        const matches = await matchArticleToQuestions(article, eligibleQuestions, {
           minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE,
         });
         const batchTopics = new Set(approved.map(({ id }) => id));
@@ -427,7 +437,9 @@ export function createProductionStageAdapters(
           .map((match) => match.question);
         // A worker may have saved attempts before losing its stage checkpoint.
         // Keep those articles inside the cap and never pay for a saved pair again.
-        const prior = article.articleAnalysisAttempts;
+        const excludedIds = new Set(questions.filter((question) => awaitsEditorialApproval(question.validationResults)).map(({ id }) => id));
+        for (const id of excludedIds) blockedEditorialQuestions.add(id);
+        const prior = article.articleAnalysisAttempts.filter(({ questionId }) => !weekly || !excludedIds.has(questionId));
         recoveredAttempts += prior.length;
         const completed = new Set(prior.map(({ questionId }) => questionId));
         const pending = cappedQuestions
@@ -468,12 +480,13 @@ export function createProductionStageAdapters(
         kind: 'completed',
         cursor: {
           affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString(),
-          ...(approved.length ? { selectedIds, approvedIds: approved.map(({ id }) => id) } : {}),
+          ...(weekly ? { selectedIds } : {}),
         },
         metrics: {
           ...metrics,
           attempted: selectedIds.length,
           noQuestionMatch,
+          blockedEditorialQuestions: blockedEditorialQuestions.size,
           classificationAttempts,
           recoveredAttempts,
           unlinkedAttempts: classificationAttempts - stored,
@@ -500,23 +513,18 @@ export function createProductionStageAdapters(
       });
       const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[]; approvedIds?: string[] } | null;
       const metrics = classification?.metrics as { affectedQuestionIds?: string[] } | null;
-      const questionIds = cursor?.affectedQuestionIds
+      const candidates = cursor?.affectedQuestionIds
         ?? metrics?.affectedQuestionIds
         ?? [];
+      const questionIds = weekly && candidates.length ? (await options.db.question.findMany({
+        where: { id: { in: candidates }, isActive: true, topic: { moderationStatus: 'approved' } },
+        select: { id: true, validationResults: true },
+      })).filter((q) => !awaitsEditorialApproval(q.validationResults)).map(({ id }) => id) : candidates;
       const verdicts = questionIds.length > 0
         ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)
         : [];
       if (verdicts.length !== questionIds.length) {
         throw new Error('Incomplete verdict recalculation');
-      }
-      // Leave retained evidence eligible until the verdict writes succeed.
-      // A replacement run can recover stored attempts without another model call.
-      if (weekly && cursor?.selectedIds?.length && cursor.approvedIds?.length) {
-        await options.db.topicArticle.updateMany({
-          where: { articleId: { in: cursor.selectedIds }, topicId: { in: cursor.approvedIds }, editorialRunId: null,
-            topic: { moderationStatus: 'approved', questions: { some: { isActive: true, validationStatus: 'validated' } } } },
-          data: { editorialRunId: context.runId },
-        });
       }
       await context.heartbeat();
       return {
@@ -527,6 +535,74 @@ export function createProductionStageAdapters(
         },
       };
     },
+  };
+
+  if (weekly) adapters.content_generation.run = async (context) => {
+    const stage = await options.db.pipelineStageRun.findFirst({
+      where: { pipelineRunId: context.runId, stage: 'stance_classification' },
+    });
+    const cursor = stage?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[] } | null;
+    const verdicts = cursor?.reportingMonth ? await options.db.verdict.findMany({
+      where: { questionId: { in: cursor.affectedQuestionIds ?? [] }, month: new Date(cursor.reportingMonth),
+        question: { isActive: true, topic: { moderationStatus: 'approved' } } },
+      include: { question: { include: { topic: true } } },
+    }) : [];
+    const deferredIds: string[] = [];
+    const exhaustedIds: string[] = [];
+    const previousDeferrals = await options.db.pipelineStageRun.findMany({
+      where: { stage: 'content_generation', pipelineRunId: { not: context.runId },
+        heartbeatAt: { gte: new Date(Date.now() - 24 * 3600_000) } },
+      select: { cursor: true },
+    });
+    const attempts = new Map<string, number>();
+    for (const row of previousDeferrals) {
+      const cursor = row.cursor as { deferredIds?: string[] } | null;
+      for (const id of cursor?.deferredIds ?? []) attempts.set(id, (attempts.get(id) ?? 0) + 1);
+    }
+    const approvedVerdicts = verdicts.filter(({ question }) => !awaitsEditorialApproval(question.validationResults));
+    for (const verdict of approvedVerdicts) {
+      if ((attempts.get(verdict.id) ?? 0) >= 3) {
+        exhaustedIds.push(verdict.id);
+        continue;
+      }
+      const evidence = await options.db.articleStance.findMany({
+        where: { questionId: verdict.questionId, articleAnalysisAttempt: { month: verdict.month } },
+        include: { article: { include: { outlet: true } }, articleAnalysisAttempt: true },
+        orderBy: [{ matchedAt: 'desc' }, { id: 'asc' }], take: 10,
+      });
+      if (!evidence.length) throw new Error('Missing evidence for verdict content');
+      const provider = createProductionLlmProvider(options, context.runId, context.stage);
+      const question = { id: verdict.questionId, text: verdict.question.questionText, topicName: verdict.question.topic.name };
+      if (!verdict.question.contextBlurb?.trim()) {
+        const { blurb } = await provider.generateQuestionContextBlurb({ question, articles: evidence.map(({ article }) => ({
+          id: article.id, title: article.title, textContent: article.textContent,
+        })) });
+        if (!blurb.trim()) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
+        await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
+      }
+      const { bullets } = await provider.generateOverviewBullets({
+        question, verdict: { label: verdict.verdictLabel, confidence: verdict.confidence },
+        stances: evidence.map(({ article, articleAnalysisAttempt }) => ({
+          articleTitle: article.title, outletName: article.outlet.name,
+          stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
+        })),
+      });
+      if (!bullets.some((bullet) => bullet.trim())) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
+      await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
+      await context.heartbeat();
+    }
+    if (!deferredIds.length && !exhaustedIds.length && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
+      where: { articleId: { in: cursor.selectedIds }, editorialRunId: null,
+        topic: { moderationStatus: 'approved', questions: { some: { isActive: true },
+          none: { isActive: true, validationResults: { path: ['editorialApproved'], equals: false } } } } },
+      data: { editorialRunId: context.runId },
+    });
+    if (exhaustedIds.length) console.warn('Verdict content retry limit reached', { count: exhaustedIds.length });
+    return {
+      kind: 'completed', cursor: { deferredIds },
+      metrics: { processed: approvedVerdicts.length - deferredIds.length - exhaustedIds.length,
+        deferred: deferredIds.length, retryLimitReached: exhaustedIds.length },
+    };
   };
 
   return adapters;

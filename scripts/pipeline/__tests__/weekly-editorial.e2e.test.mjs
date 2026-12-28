@@ -1,3 +1,4 @@
+import { editorialDraftConflict, editorialUpdateError } from '../../../apps/web/lib/editorialApproval.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
@@ -60,11 +61,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
         })),
       ] };
     },
-    discoverQuestionsFromArticles: async ({ articles }) => ({ questions: [{
+    discoverQuestionsFromArticles: async ({ articles, topic }) => ({ questions: topic.id === existing.id ? [] : [{
       questionText: 'Does fixture climate policy work?', confidence: 0.95, articleIds: [articles[0].id],
     }] }),
     validateQuestion: async () => ({ isValid: true, overallConfidence: 0.9,
       checks: checks.map((name) => ({ name, passed: true, confidence: 0.9 })) }),
+    generateQuestionContextBlurb: async () => ({ blurb: 'Fixture context' }),
+    generateOverviewBullets: async () => ({ bullets: ['Fixture verdict evidence'] }),
     batchClassifyStances: async ({ items }) => {
       paid += items.length;
       return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
@@ -110,32 +113,86 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await prisma.outlet.update({ where: { id: outlet.id }, data: { rssFeeds: [] } });
   await prisma.topic.update({ where: { name: names[0] }, data: { moderationStatus: 'approved' } });
   await prisma.topic.update({ where: { name: names[1] }, data: { moderationStatus: 'rejected' } });
-  const second = await run(true);
+  const second = await run();
   assert.equal(second.article_extraction.claimed, 0);
   assert.equal(second.question_discovery.discovered, 1);
   assert.equal(second.question_validation.validated, 1);
-  assert.equal(second.stance_classification.stored, 2);
+  assert.equal(second.stance_classification.stored, 0);
+  assert.equal(paid, 0);
+  const draft = await prisma.question.findFirstOrThrow();
+  assert.equal(draft.validationStatus, 'validated');
+  assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
   await send('2026-12-22T11:00Z');
-  assert.equal(mail.size, 1);
+  assert.equal(mail.size, 2);
+  await assert.rejects(prisma.question.update({ where: { id: draft.id }, data: { isActive: true } }),
+    /questions_editorial_activation_check/);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: draft.id } })).isActive, false);
+  for (const invalid of [null, 'true', 1]) {
+    await assert.rejects(prisma.question.update({
+      where: { id: draft.id }, data: { validationResults: { editorialApproved: invalid } },
+    }), /questions_editorial_marker_type_check/);
+  }
+  const activate = () => prisma.question.updateMany({
+    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated' },
+    data: { isActive: true, validationResults: { editorialApproved: true } },
+  });
+  const concurrent = await Promise.all(Array.from({ length: 8 }, activate));
+  assert.equal(concurrent.filter(({ count }) => count === 1).length, 1);
+  const activated = await prisma.question.findUniqueOrThrow({ where: { id: draft.id } });
+  assert.equal(activated.isActive, true);
+  assert.equal(activated.validationResults.editorialApproved, true);
+  assert.equal(activated.validationStatus, 'validated');
+  assert.equal(activated.topicId, draft.topicId);
+  const staleEdit = await prisma.question.updateMany({
+    where: { id: draft.id, updatedAt: draft.updatedAt, validationStatus: 'validated' },
+    data: { topicId: existing.id, isActive: false, validationStatus: 'pending',
+      validationResults: { editorialApproved: false } },
+  });
+  assert.equal(staleEdit.count, 0);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: draft.id } })).topicId, draft.topicId);
+  await assert.rejects(prisma.question.update({
+    where: { id: draft.id }, data: { validationResults: { editorialApproved: false } },
+  }), /questions_editorial_activation_check/);
+  const interrupted = await run(true);
+  assert.equal(interrupted.stance_classification.stored, 2);
+  const generateOverview = provider.generateOverviewBullets;
+  let overviewAttempts = 0;
+  provider.generateOverviewBullets = async () => { overviewAttempts++; return { bullets: [] }; };
+  const deferred = await run();
+  assert.equal(deferred.content_generation.deferred, 1);
+  assert.equal(paid, 2);
+  await send('2026-12-22T11:30Z');
+  assert.equal(mail.size, 2);
+  await run();
+  await run();
+  const limited = await run();
+  assert.equal(limited.content_generation.retryLimitReached, 1);
+  assert.equal(overviewAttempts, 3);
+  await prisma.pipelineStageRun.updateMany({
+    where: { stage: 'content_generation' },
+    data: { heartbeatAt: new Date(Date.now() - 25 * 3600_000) },
+  });
+  provider.generateOverviewBullets = generateOverview;
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
+  assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
   assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');
-  assert.equal(mail.size, 1);
-  visible = true;
-  await Promise.all([send('2026-12-22T12:04Z'), send('2026-12-22T12:04Z')]);
   assert.equal(mail.size, 2);
+  visible = true;
+  await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
+  assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: new Date('2026-12-30T12:00Z') });
   assert.equal((await report()).email.pendingResults, 0);
-  assert.match([...mail.values()][1], /Does fixture climate policy work/);
+  assert.match([...mail.values()][2], /Does fixture climate policy work/);
   assert.equal(await prisma.question.count(), 1);
   await run();
   await send('2026-12-23T12:00Z');
   assert.equal(paid, 2);
-  assert.equal(mail.size, 2);
-  await send('2026-12-28T12:00Z');
   assert.equal(mail.size, 3);
+  await send('2026-12-28T12:00Z');
+  assert.equal(mail.size, 4);
   await prisma.topic.update({ where: { name: names[2] }, data: { moderationStatus: 'approved' } });
   let attempts = 0;
   provider.discoverQuestionsFromArticles = async ({ articles }) => {
@@ -149,12 +206,31 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(attempts, 1);
   assert.equal((await report()).email.pendingResults, 1);
   await send('2026-12-29T12:00Z');
-  assert.equal(mail.size, 3);
+  assert.equal(mail.size, 4);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
-  assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 3);
+  assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 4);
 });
 
 test('weekly key changes at UTC Monday across year boundaries', () => {
   assert.equal(weekKey(new Date('2027-01-03T23:59:59Z')), 'weekly/2026-12-28');
   assert.equal(weekKey(new Date('2027-01-04T00:00:00Z')), 'weekly/2027-01-04');
+});
+
+test('editorial activation rejects stale versions, moved topics and missing confirmation', () => {
+  const current = { updatedAt: new Date('2026-12-22T12:00Z'), topicId: 'original',
+    validationStatus: 'validated', topic: { moderationStatus: 'approved' } };
+  const approval = { expectedUpdatedAt: current.updatedAt.toISOString(), topicId: current.topicId,
+    validationStatus: 'validated', isActive: true, approveEditorialQuestion: true };
+  assert.equal(editorialDraftConflict(current, approval), null);
+  assert.match(editorialDraftConflict(current, { ...approval, expectedUpdatedAt: 'stale' }), /Reload/);
+  assert.match(editorialDraftConflict(current, { ...approval, topicId: 'other' }), /cannot change topics/);
+  assert.match(editorialDraftConflict(current, { ...approval, approveEditorialQuestion: undefined }), /Explicit approval/);
+});
+
+test('question edits reject client-supplied approval records and invalid flags', () => {
+  assert.match(editorialUpdateError({ validationResults: { editorialApproved: true } }), /managed by the server/);
+  assert.match(editorialUpdateError({ editorialApproved: true }), /managed by the server/);
+  assert.match(editorialUpdateError({ approveEditorialQuestion: 'true' }), /must be a boolean/);
+  assert.match(editorialUpdateError({ isActive: 1 }), /must be a boolean/);
+  assert.equal(editorialUpdateError({ isActive: true, approveEditorialQuestion: true }), null);
 });

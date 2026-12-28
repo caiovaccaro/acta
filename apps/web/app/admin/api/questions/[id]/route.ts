@@ -1,3 +1,6 @@
+import { editorialDraftConflict, editorialUpdateError } from '@/lib/editorialApproval';
+import { cookies } from 'next/headers';
+import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/prisma';
@@ -7,6 +10,8 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
     const question = await prisma.question.findUnique({
       where: { id: params.id },
       include: {
@@ -42,7 +47,11 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
-    const body = await request.json();
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
+    const body = await request.json().catch(() => null);
+    const invalid = editorialUpdateError(body);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
     const {
       questionText,
       contextBlurb,
@@ -54,23 +63,45 @@ export async function PUT(
       topicId,
     } = body;
 
-    const question = await prisma.question.update({
-      where: { id: params.id },
-      data: {
-        questionText,
-        contextBlurb: contextBlurb || null,
-        validationStatus: validationStatus || 'pending',
-        isActive: isActive ?? false,
-        suggestions: suggestions || [],
-        isFeatured: isFeatured ?? undefined,
-        featuredOrder: featuredOrder ?? undefined,
-        topicId: topicId || undefined,
-      },
-    });
+    return await prisma.$transaction(async (tx) => {
+      const current = await tx.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, topic: { select: { moderationStatus: true } } } });
+      const review = current.validationResults;
+      const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
+        && 'editorialApproved' in review;
+      if (editorialApproval) {
+        const conflict = editorialDraftConflict(current, body);
+        if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
+      }
 
-    return NextResponse.json(question);
+      const question = await tx.question.update({
+        where: {
+          id: params.id,
+          updatedAt: current.updatedAt,
+          topicId: current.topicId,
+          validationStatus: current.validationStatus,
+        },
+        data: {
+          questionText,
+          contextBlurb: contextBlurb || null,
+          validationStatus: validationStatus || 'pending',
+          isActive: isActive ?? false,
+          ...(editorialApproval ? {
+            validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
+          } : {}),
+          suggestions: suggestions || [],
+          isFeatured: isFeatured ?? undefined,
+          featuredOrder: featuredOrder ?? undefined,
+          topicId: topicId || undefined,
+        },
+      });
+
+      return NextResponse.json(question);
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
-    console.error('Error updating question:', error);
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2025' || error.code === 'P2034')) {
+      return NextResponse.json({ error: 'Question changed. Refresh before saving.' }, { status: 409 });
+    }
+    console.error('Admin question update failed');
     return NextResponse.json(
       { error: 'Failed to update question' },
       { status: 500 }
@@ -83,13 +114,15 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
     await prisma.question.delete({
       where: { id: params.id },
     });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting question:', error);
+    console.error('Admin question deletion failed');
     return NextResponse.json(
       { error: 'Failed to delete question' },
       { status: 500 }
