@@ -1,3 +1,4 @@
+import { buildEditorialReceipt } from '../editorialReceipt.ts';
 import { editorialDraftConflict, editorialUpdateError } from '../../../apps/web/lib/editorialApproval.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -177,6 +178,14 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
+  const receiptRun = await prisma.pipelineRun.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+  const pending = await prisma.topic.findUniqueOrThrow({ where: { name: names[2] } });
+  const receipt = await buildEditorialReceipt(prisma, receiptRun.id, env.ACTA_PUBLIC_URL, env.ACTA_ADMIN_URL, [pending]);
+  assert.match(receipt, /Fixture verdict evidence/);
+  assert.match(receipt, /Does fixture climate policy work/);
+  assert.match(receipt, /https:\/\/example.invalid\/questions\//);
+  assert.ok(receipt.includes('/admin/topics/' + pending.id + '/edit'));
+
   assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);

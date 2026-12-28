@@ -1,3 +1,4 @@
+import { buildEditorialReceipt } from './editorialReceipt';
 import { topicExclusion } from '../../modules/core/src/analysis/topicDiscovery';
 import type { PrismaClient } from '@prisma/client';
 import { resolveNotificationConfig, sendResendEmail } from '../../modules/core/src/notifications/resend';
@@ -7,7 +8,7 @@ import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 export { weekKey };
 
 export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
-  fetchImpl: typeof fetch = fetch) {
+  fetchImpl: typeof fetch = fetch, receiptRunId?: string) {
   const config = resolveNotificationConfig(env);
   if (config.disabled) return;
   if (config.missing || !env.ACTA_PUBLIC_URL || !env.ACTA_ADMIN_URL) throw new Error('Editorial mail configuration missing');
@@ -37,7 +38,8 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
 
   const batches = await pendingBatches(db);
   const week = weekKey(now);
-  if (!(await db.editorialMail.findUnique({ where: { key: week } }))?.acceptedAt) {
+  const needsDigest = !(await db.editorialMail.findUnique({ where: { key: week } }))?.acceptedAt;
+  if (needsDigest || receiptRunId) {
     const rejected = await db.topic.findMany({ where: { moderationStatus: 'rejected' }, select: { name: true } });
     const pending = await db.topic.findMany({
       where: { moderationStatus: 'pending' }, orderBy: { id: 'asc' },
@@ -53,10 +55,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       });
       return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
     });
-    await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
+    const receipt = receiptRunId ? await buildEditorialReceipt(db, receiptRunId, config.publicUrl, config.adminUrl, topics) : undefined;
+    if (receipt && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production run results', receipt);
+    if (needsDigest) await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,
         ...batches.map(({ name }) => 'Approved, awaiting verified results: ' + name),
-        'Review topics: ' + config.adminUrl].join('\n\n'));
+        'Review topics: ' + config.adminUrl, ...(receipt ? [receipt] : [])].join('\n\n'));
   }
 
   const review = await db.question.findMany({
@@ -90,7 +94,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         const evidence = await db.articleStance.findMany({
           where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
             article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },
-          select: { matchedAt: true, article: { select: { outletId: true, url: true } } },
+          select: { matchedAt: true, article: { select: { outletId: true, url: true, title: true } } },
         });
         if (!evidence.length || evidence.some(({ matchedAt }) => matchedAt > verdict.calculatedAt)) continue;
         const response = await fetchImpl(new URL('/api/verdicts/' + question.id + '/current', base), {
@@ -103,9 +107,10 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
           `${card.articleCount} articles from ${card.outletCount} outlets`,
           new URL('/questions/' + question.id, base).href,
-          ...evidence.slice(0, 3).map(({ article }) => {
+          ...verdict.overviewBullets.filter((bullet): bullet is string => typeof bullet === 'string').map((bullet) => '• ' + bullet),
+          ...evidence.map(({ article }) => {
             const link = new URL(article.url);
-            return link.origin + link.pathname;
+            return article.title + '\n' + link.origin + link.pathname + link.search;
           })].join('\n'));
       }
       if (!lines.length) break;
