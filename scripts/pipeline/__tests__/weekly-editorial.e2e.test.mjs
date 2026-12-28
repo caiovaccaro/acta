@@ -124,14 +124,20 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(await prisma.verdict.count(), 0);
   await send('2026-12-22T11:00Z');
   assert.equal(mail.size, 2);
-  await prisma.question.update({ where: { id: draft.id }, data: { isActive: true } });
-  const bypass = await run();
-  assert.equal(bypass.stance_classification.stored, 0);
-  assert.equal(await prisma.verdict.count(), 0);
-  assert.equal(paid, 0);
+  await assert.rejects(prisma.question.update({ where: { id: draft.id }, data: { isActive: true } }),
+    /questions_editorial_activation_check/);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: draft.id } })).isActive, false);
   await prisma.question.update({ where: { id: draft.id }, data: { isActive: true, validationResults: { editorialApproved: true } } });
   const interrupted = await run(true);
   assert.equal(interrupted.stance_classification.stored, 2);
+  const generateOverview = provider.generateOverviewBullets;
+  provider.generateOverviewBullets = async () => ({ bullets: [] });
+  const deferred = await run();
+  assert.equal(deferred.content_generation.deferred, 1);
+  assert.equal(paid, 2);
+  await send('2026-12-22T11:30Z');
+  assert.equal(mail.size, 2);
+  provider.generateOverviewBullets = generateOverview;
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
