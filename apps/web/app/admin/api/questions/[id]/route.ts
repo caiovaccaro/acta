@@ -1,4 +1,4 @@
-import { editorialDraftConflict, editorialUpdateError } from '@/lib/editorialApproval';
+import { editorialDraftConflict, editorialTopicIsLocked, editorialUpdateError } from '@/lib/editorialApproval';
 import { cookies } from 'next/headers';
 import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
@@ -68,6 +68,11 @@ export async function PUT(
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
+      if (editorialTopicIsLocked(current) && topicId && topicId !== current.topicId) {
+        return NextResponse.json({ error: 'A validated draft cannot change topics.' }, { status: 409 });
+      }
+      // Validate explicit confirmation and the exact version the editor saw
+      // before the same transaction changes approval and activation.
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });

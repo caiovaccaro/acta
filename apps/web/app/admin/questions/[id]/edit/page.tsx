@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { editorialTopicIsLocked } from '@/lib/editorialApproval';
 import { ExternalLink } from 'lucide-react';
 
 async function fetchQuestion(id: string) {
@@ -99,6 +100,7 @@ export default function EditQuestion() {
   };
 
   const handleTopicChange = async (nextTopicId: string) => {
+    if (editorialTopicIsLocked(question)) return;
     setTopicId(nextTopicId);
     if (!nextTopicId || nextTopicId === topicId) return;
     setIsSubmitting(true);
@@ -280,8 +282,7 @@ export default function EditQuestion() {
               </label>
               <select
                 value={topicId}
-                disabled={question.validationStatus === 'validated'
-                  && typeof question.validationResults?.editorialApproved === 'boolean'}
+                disabled={editorialTopicIsLocked(question)}
                 onChange={(e) => handleTopicChange(e.target.value)}
                 className="w-full px-4 py-2 border border-border-light rounded-lg focus:ring-2 focus:ring-primary-blue focus:border-transparent"
               >
