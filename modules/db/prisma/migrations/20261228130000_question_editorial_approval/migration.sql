@@ -9,3 +9,10 @@ CHECK (
     AND "validationStatus" = 'validated'
   )
 );
+
+-- Require a real boolean for every tracked draft, including inactive ones.
+ALTER TABLE "questions" ADD CONSTRAINT "questions_editorial_marker_type_check"
+CHECK (
+  NOT COALESCE("validationResults" ? 'editorialApproved', false)
+  OR jsonb_typeof("validationResults" -> 'editorialApproved') = 'boolean'
+);
