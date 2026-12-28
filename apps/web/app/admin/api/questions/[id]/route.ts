@@ -62,15 +62,23 @@ export async function PUT(
     const review = current.validationResults;
     const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
       && 'editorialApproved' in review;
-    if (editorialApproval && isActive === true && (
-      validationStatus !== 'validated' || current.topic.moderationStatus !== 'approved'
-      || (topicId && topicId !== current.topicId)
-      || (review.editorialApproved !== true && (
-        body.approveEditorialQuestion !== true || current.validationStatus !== 'validated'
-      ))
+    const activateDraft = editorialApproval && isActive === true;
+    if (activateDraft && (
+      body.approveEditorialQuestion !== true ||
+      current.validationStatus !== 'validated' ||
+      validationStatus !== 'validated' ||
+      current.topic.moderationStatus !== 'approved' ||
+      (topicId && topicId !== current.topicId)
     )) return NextResponse.json({ error: 'Explicit approval of a validated draft is required' }, { status: 409 });
+
     const question = await prisma.question.update({
-      where: { id: params.id, updatedAt: current.updatedAt },
+      where: {
+        id: params.id,
+        updatedAt: current.updatedAt,
+        topicId: current.topicId,
+        validationStatus: current.validationStatus,
+        ...(activateDraft ? { topic: { moderationStatus: 'approved' } } : {}),
+      },
       data: {
         questionText,
         contextBlurb: contextBlurb || null,
@@ -88,6 +96,9 @@ export async function PUT(
 
     return NextResponse.json(question);
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Question changed. Refresh before saving.' }, { status: 409 });
+    }
     console.error('Error updating question:', error);
     return NextResponse.json(
       { error: 'Failed to update question' },
