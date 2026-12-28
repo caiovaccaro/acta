@@ -547,9 +547,24 @@ export function createProductionStageAdapters(
         question: { isActive: true, topic: { moderationStatus: 'approved' } } },
       include: { question: { include: { topic: true } } },
     }) : [];
-    let deferred = 0;
+    const deferredIds: string[] = [];
+    const exhaustedIds: string[] = [];
+    const previousDeferrals = await options.db.pipelineStageRun.findMany({
+      where: { stage: 'content_generation', pipelineRunId: { not: context.runId },
+        heartbeatAt: { gte: new Date(Date.now() - 24 * 3600_000) } },
+      select: { cursor: true },
+    });
+    const attempts = new Map<string, number>();
+    for (const row of previousDeferrals) {
+      const cursor = row.cursor as { deferredIds?: string[] } | null;
+      for (const id of cursor?.deferredIds ?? []) attempts.set(id, (attempts.get(id) ?? 0) + 1);
+    }
     const approvedVerdicts = verdicts.filter(({ question }) => !awaitsEditorialApproval(question.validationResults));
     for (const verdict of approvedVerdicts) {
+      if ((attempts.get(verdict.id) ?? 0) >= 3) {
+        exhaustedIds.push(verdict.id);
+        continue;
+      }
       const evidence = await options.db.articleStance.findMany({
         where: { questionId: verdict.questionId, articleAnalysisAttempt: { month: verdict.month } },
         include: { article: { include: { outlet: true } }, articleAnalysisAttempt: true },
@@ -562,7 +577,7 @@ export function createProductionStageAdapters(
         const { blurb } = await provider.generateQuestionContextBlurb({ question, articles: evidence.map(({ article }) => ({
           id: article.id, title: article.title, textContent: article.textContent,
         })) });
-        if (!blurb.trim()) { deferred++; await context.heartbeat(); continue; }
+        if (!blurb.trim()) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
         await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
       }
       const { bullets } = await provider.generateOverviewBullets({
@@ -572,17 +587,22 @@ export function createProductionStageAdapters(
           stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
         })),
       });
-      if (!bullets.some((bullet) => bullet.trim())) { deferred++; await context.heartbeat(); continue; }
+      if (!bullets.some((bullet) => bullet.trim())) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
       await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
       await context.heartbeat();
     }
-    if (!deferred && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
+    if (!deferredIds.length && !exhaustedIds.length && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
       where: { articleId: { in: cursor.selectedIds }, editorialRunId: null,
         topic: { moderationStatus: 'approved', questions: { some: { isActive: true },
           none: { isActive: true, validationResults: { path: ['editorialApproved'], equals: false } } } } },
       data: { editorialRunId: context.runId },
     });
-    return { kind: 'completed', metrics: { processed: approvedVerdicts.length - deferred, deferred } };
+    if (exhaustedIds.length) console.warn('Verdict content retry limit reached', { count: exhaustedIds.length });
+    return {
+      kind: 'completed', cursor: { deferredIds },
+      metrics: { processed: approvedVerdicts.length - deferredIds.length - exhaustedIds.length,
+        deferred: deferredIds.length, retryLimitReached: exhaustedIds.length },
+    };
   };
 
   return adapters;

@@ -157,12 +157,22 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const interrupted = await run(true);
   assert.equal(interrupted.stance_classification.stored, 2);
   const generateOverview = provider.generateOverviewBullets;
-  provider.generateOverviewBullets = async () => ({ bullets: [] });
+  let overviewAttempts = 0;
+  provider.generateOverviewBullets = async () => { overviewAttempts++; return { bullets: [] }; };
   const deferred = await run();
   assert.equal(deferred.content_generation.deferred, 1);
   assert.equal(paid, 2);
   await send('2026-12-22T11:30Z');
   assert.equal(mail.size, 2);
+  await run();
+  await run();
+  const limited = await run();
+  assert.equal(limited.content_generation.retryLimitReached, 1);
+  assert.equal(overviewAttempts, 3);
+  await prisma.pipelineStageRun.updateMany({
+    where: { stage: 'content_generation' },
+    data: { heartbeatAt: new Date(Date.now() - 25 * 3600_000) },
+  });
   provider.generateOverviewBullets = generateOverview;
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
