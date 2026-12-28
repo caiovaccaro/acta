@@ -295,16 +295,16 @@ export default function EditQuestion() {
             </div>
 
             <div>
-              <label className="flex items-center gap-2">
+              {!awaitingEditorialApproval && <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={!awaitingEditorialApproval && isActive}
-                  disabled={awaitingEditorialApproval || isSubmitting}
+                  checked={isActive}
+                  disabled={isSubmitting}
                   onChange={(e) => setIsActive(e.target.checked)}
                   className="rounded border-border-light"
                 />
                 <span className="text-sm font-semibold text-text-main">Active</span>
-              </label>
+              </label>}
               {awaitingEditorialApproval && (
                 <p className="mt-2 text-sm text-text-muted">
                   This draft passed automated validation. Choose Approve &amp; Activate to record your decision.
@@ -368,6 +368,7 @@ export default function EditQuestion() {
                     expectedUpdatedAt: question.updatedAt,
                     questionText: reformulatedQuestion,
                     originalQuestionText: questionText,
+                    approveEditorialQuestion: true,
                     validationStatus: 'validated',
                     isActive: true,
                     suggestions,

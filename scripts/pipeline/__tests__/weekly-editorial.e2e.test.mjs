@@ -235,7 +235,8 @@ test('weekly key changes at UTC Monday across year boundaries', () => {
 
 test('editorial activation rejects stale versions, moved topics and missing confirmation', () => {
   const current = { updatedAt: new Date('2026-12-22T12:00Z'), topicId: 'original',
-    validationStatus: 'validated', topic: { moderationStatus: 'approved' } };
+    validationStatus: 'validated', validationResults: { editorialApproved: false },
+    topic: { moderationStatus: 'approved' } };
   const approval = { expectedUpdatedAt: current.updatedAt.toISOString(), topicId: current.topicId,
     validationStatus: 'validated', isActive: true, approveEditorialQuestion: true };
   assert.equal(editorialDraftConflict(current, approval), null);

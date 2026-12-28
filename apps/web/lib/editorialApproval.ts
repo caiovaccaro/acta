@@ -2,6 +2,7 @@ interface DraftVersion {
   topicId: string;
   validationStatus: string;
   updatedAt: Date;
+  validationResults: unknown;
   topic: { moderationStatus: string };
 }
 
@@ -35,7 +36,7 @@ export function editorialDraftConflict(current: DraftVersion, edit: DraftEdit): 
   if (edit.expectedUpdatedAt !== current.updatedAt.toISOString()) {
     return 'Question changed. Reload and review the latest draft before saving.';
   }
-  if (current.validationStatus === 'validated' && edit.topicId && edit.topicId !== current.topicId) {
+  if (editorialTopicIsLocked(current) && edit.topicId && edit.topicId !== current.topicId) {
     return 'A validated draft cannot change topics. Create a new draft under the intended topic.';
   }
   if (edit.isActive === true && (

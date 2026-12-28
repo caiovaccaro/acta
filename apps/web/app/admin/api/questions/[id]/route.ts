@@ -1,4 +1,4 @@
-import { editorialDraftConflict, editorialTopicIsLocked, editorialUpdateError } from '@/lib/editorialApproval';
+import { editorialDraftConflict, editorialUpdateError } from '@/lib/editorialApproval';
 import { cookies } from 'next/headers';
 import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
@@ -68,9 +68,6 @@ export async function PUT(
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
-      if (editorialTopicIsLocked(current) && topicId && topicId !== current.topicId) {
-        return NextResponse.json({ error: 'A validated draft cannot change topics.' }, { status: 409 });
-      }
       // Validate explicit confirmation and the exact version the editor saw
       // before the same transaction changes approval and activation.
       if (editorialApproval) {
@@ -81,7 +78,7 @@ export async function PUT(
       const question = await tx.question.update({
         where: {
           id: params.id,
-          updatedAt: current.updatedAt,
+          updatedAt: editorialApproval ? new Date(body.expectedUpdatedAt) : current.updatedAt,
           topicId: current.topicId,
           validationStatus: current.validationStatus,
         },
@@ -91,7 +88,7 @@ export async function PUT(
           validationStatus: validationStatus || 'pending',
           isActive: isActive ?? false,
           ...(editorialApproval ? {
-            validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
+            validationResults: { ...review, editorialApproved: body.approveEditorialQuestion === true && isActive === true && validationStatus === 'validated' },
           } : {}),
           suggestions: suggestions || [],
           isFeatured: isFeatured ?? undefined,
