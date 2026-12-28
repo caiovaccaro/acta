@@ -9,6 +9,8 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
     const question = await prisma.question.findUnique({
       where: { id: params.id },
       include: {
@@ -67,7 +69,7 @@ export async function PUT(
       if (editorialApproval && current.validationStatus === 'validated' && topicId && topicId !== current.topicId) {
         return NextResponse.json({ error: 'A validated draft cannot change topics. Create a new draft under the intended topic.' }, { status: 409 });
       }
-      if (activateDraft && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+      if (editorialApproval && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
         return NextResponse.json({ error: 'Question changed. Reload and review the latest draft before approving.' }, { status: 409 });
       }
       if (activateDraft && (

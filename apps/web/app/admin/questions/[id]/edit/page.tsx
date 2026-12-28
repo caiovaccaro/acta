@@ -74,6 +74,7 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus,
@@ -101,6 +102,7 @@ export default function EditQuestion() {
     setError('');
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus,
@@ -122,11 +124,11 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus: 'validated',
         approveEditorialQuestion: true,
-        expectedUpdatedAt: question.updatedAt,
         topicId,
         isActive: true,
         suggestions,
@@ -145,6 +147,7 @@ export default function EditQuestion() {
 
     try {
       await updateQuestion(id, {
+        expectedUpdatedAt: question.updatedAt,
         questionText,
         contextBlurb,
         validationStatus: 'rejected',
@@ -258,6 +261,8 @@ export default function EditQuestion() {
               </label>
               <select
                 value={topicId}
+                disabled={question.validationStatus === 'validated'
+                  && typeof question.validationResults?.editorialApproved === 'boolean'}
                 onChange={(e) => handleTopicChange(e.target.value)}
                 className="w-full px-4 py-2 border border-border-light rounded-lg focus:ring-2 focus:ring-primary-blue focus:border-transparent"
               >
@@ -334,6 +339,7 @@ export default function EditQuestion() {
                 setError('');
                 try {
                   await updateQuestion(id, {
+                    expectedUpdatedAt: question.updatedAt,
                     questionText: reformulatedQuestion,
                     originalQuestionText: questionText,
                     validationStatus: 'validated',
