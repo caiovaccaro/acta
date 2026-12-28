@@ -56,11 +56,11 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
     });
     const receipt = receiptRunId ? await buildEditorialReceipt(db, receiptRunId, config.publicUrl, config.adminUrl, topics) : undefined;
-    if (receipt && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production run results', receipt);
+    if (receipt) await send('run-receipt/' + receiptRunId, [], 'Acta production run results', receipt);
     if (needsDigest) await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,
         ...batches.map(({ name }) => 'Approved, awaiting verified results: ' + name),
-        'Review topics: ' + config.adminUrl, ...(receipt ? [receipt] : [])].join('\n\n'));
+        'Review topics: ' + config.adminUrl].join('\n\n'));
   }
 
   const review = await db.question.findMany({

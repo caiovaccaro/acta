@@ -184,7 +184,9 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.match(receipt, /Fixture verdict evidence/);
   assert.match(receipt, /Does fixture climate policy work/);
   assert.match(receipt, /https:\/\/example.invalid\/questions\//);
-  assert.ok(receipt.includes('/admin/topics/' + pending.id + '/edit'));
+  assert.ok(!receipt.includes('/admin/topics/' + pending.id + '/edit'));
+  assert.match(receipt, /Questions ready for review from this run \(0\)/);
+  assert.match(receipt, /New topics awaiting review from this run \(0\)/);
 
   assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');

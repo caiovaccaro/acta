@@ -6,10 +6,12 @@ function sourceLink(value: string): string {
 }
 
 export async function buildEditorialReceipt(db: PrismaClient, runId: string, publicUrl: string,
-  adminUrl: string, pendingTopics: Array<{ id: string; name: string }>) {
+  adminUrl: string, pendingTopics: Array<{ id: string; name: string; createdAt: Date }>) {
   const run = await db.pipelineRun.findUniqueOrThrow({ where: { id: runId } });
   const stages = await db.pipelineStageRun.findMany({ where: { pipelineRunId: runId } });
   const extraction = stages.find((stage) => stage.stage === 'article_extraction');
+  const validation = stages.find((stage) => stage.stage === 'question_validation');
+  const validatedQuestionIds = (validation?.cursor as { validatedQuestionIds?: string[] } | null)?.validatedQuestionIds;
   const analysis = stages.find((stage) => stage.stage === 'stance_classification');
   const scope = extraction?.metrics as { claimedIds?: string[] } | null;
   const cursor = analysis?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string } | null;
@@ -33,6 +35,9 @@ export async function buildEditorialReceipt(db: PrismaClient, runId: string, pub
     }),
     db.question.findMany({
       where: { source: 'auto_discovered', isActive: false, validationStatus: 'validated',
+        ...(validatedQuestionIds ? { id: { in: validatedQuestionIds } } : {
+          updatedAt: { gte: validation?.startedAt ?? from, lte: validation?.heartbeatAt ?? to },
+        }),
         validationResults: { path: ['editorialApproved'], equals: false }, topic: { moderationStatus: 'approved' } },
       select: { id: true, questionText: true, topic: { select: { name: true } } }, orderBy: { questionText: 'asc' },
     }),
@@ -55,7 +60,7 @@ export async function buildEditorialReceipt(db: PrismaClient, runId: string, pub
       publicQuestion(v.questionId),
       ...(bullets(v.overviewBullets).length ? bullets(v.overviewBullets).map((line) => '• ' + line) : ['Overview pending']),
     ].join('\n'))),
-    section('Questions awaiting review', drafts.map((q) => [q.questionText, q.topic.name, admin('questions', q.id)].join('\n'))),
-    section('Topics awaiting review', pendingTopics.map((t) => [t.name, admin('topics', t.id)].join('\n'))),
+    section('Questions ready for review from this run', drafts.map((q) => [q.questionText, q.topic.name, admin('questions', q.id)].join('\n'))),
+    section('New topics awaiting review from this run', pendingTopics.filter((t) => t.createdAt >= from && t.createdAt <= to).map((t) => [t.name, admin('topics', t.id)].join('\n'))),
   ].join('\n\n');
 }

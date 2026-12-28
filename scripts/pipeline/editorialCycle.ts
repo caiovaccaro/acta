@@ -123,7 +123,7 @@ export function installEditorialStages(
       },
       include: { topic: true }, orderBy: { createdAt: 'asc' }, take: Math.min(10, context.limits.maxAnalysisArticles),
     });
-    let validated = 0;
+    const validatedQuestionIds: string[] = [];
     for (const question of questions) {
       const result = await provider(context).validateQuestion({
         question: question.questionText, topic: question.topic.name, context: question.topic.description ?? undefined,
@@ -139,9 +139,10 @@ export function installEditorialStages(
             overallConfidence: result.overallConfidence },
         },
       });
-      if (valid) validated += saved.count;
+      if (valid && saved.count) validatedQuestionIds.push(question.id);
       await context.heartbeat();
     }
-    return { kind: 'completed', metrics: { processed: questions.length, validated } };
+    return { kind: 'completed', cursor: { validatedQuestionIds },
+      metrics: { processed: questions.length, validated: validatedQuestionIds.length } };
   };
 }
