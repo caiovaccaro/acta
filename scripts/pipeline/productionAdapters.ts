@@ -365,11 +365,15 @@ export function createProductionStageAdapters(
       const cap = context.limits.maxAnalysisArticles;
       // Reserve the first slots for evidence retained across the moderation delay.
       // A full feed must not starve an approval. Reuse saved attempts on restart.
-      const retained = approved.length ? await options.db.article.findMany({
+      const retained = weekly ? await options.db.article.findMany({
         where: { topicArticles: { some: { topic: {
-          id: { in: approved.map(({ id }) => id) }, moderationStatus: 'approved',
+          moderationStatus: 'approved',
           questions: { some: { isActive: true, validationStatus: 'validated' } },
-        }, OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] } } },
+        }, AND: [
+          { OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] },
+          { OR: [{ topicId: { in: approved.map(({ id }) => id) } },
+            { article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } }] },
+        ] } } },
         orderBy: [{ extractedAt: 'asc' }, { id: 'asc' }], take: cap + 1,
       }) : [];
       const fresh = scope && retained.length <= cap ? await options.db.article.findMany({
@@ -468,7 +472,7 @@ export function createProductionStageAdapters(
         kind: 'completed',
         cursor: {
           affectedQuestionIds: [...affectedQuestionIds], reportingMonth: reportingMonth.toISOString(),
-          ...(approved.length ? { selectedIds, approvedIds: approved.map(({ id }) => id) } : {}),
+          ...(weekly ? { selectedIds } : {}),
         },
         metrics: {
           ...metrics,
@@ -509,15 +513,6 @@ export function createProductionStageAdapters(
       if (verdicts.length !== questionIds.length) {
         throw new Error('Incomplete verdict recalculation');
       }
-      // Leave retained evidence eligible until the verdict writes succeed.
-      // A replacement run can recover stored attempts without another model call.
-      if (weekly && cursor?.selectedIds?.length && cursor.approvedIds?.length) {
-        await options.db.topicArticle.updateMany({
-          where: { articleId: { in: cursor.selectedIds }, topicId: { in: cursor.approvedIds }, editorialRunId: null,
-            topic: { moderationStatus: 'approved', questions: { some: { isActive: true, validationStatus: 'validated' } } } },
-          data: { editorialRunId: context.runId },
-        });
-      }
       await context.heartbeat();
       return {
         kind: 'completed',
@@ -527,6 +522,51 @@ export function createProductionStageAdapters(
         },
       };
     },
+  };
+
+  if (weekly) adapters.content_generation.run = async (context) => {
+    const stage = await options.db.pipelineStageRun.findFirst({
+      where: { pipelineRunId: context.runId, stage: 'stance_classification' },
+    });
+    const cursor = stage?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[] } | null;
+    const verdicts = cursor?.reportingMonth ? await options.db.verdict.findMany({
+      where: { questionId: { in: cursor.affectedQuestionIds ?? [] }, month: new Date(cursor.reportingMonth),
+        question: { isActive: true, topic: { moderationStatus: 'approved' } } },
+      include: { question: { include: { topic: true } } },
+    }) : [];
+    for (const verdict of verdicts) {
+      const evidence = await options.db.articleStance.findMany({
+        where: { questionId: verdict.questionId, articleAnalysisAttempt: { month: verdict.month } },
+        include: { article: { include: { outlet: true } }, articleAnalysisAttempt: true },
+        orderBy: [{ matchedAt: 'desc' }, { id: 'asc' }], take: 10,
+      });
+      if (!evidence.length) throw new Error('Missing evidence for verdict content');
+      const provider = createProductionLlmProvider(options, context.runId, context.stage);
+      const question = { id: verdict.questionId, text: verdict.question.questionText, topicName: verdict.question.topic.name };
+      if (!verdict.question.contextBlurb?.trim()) {
+        const { blurb } = await provider.generateQuestionContextBlurb({ question, articles: evidence.map(({ article }) => ({
+          id: article.id, title: article.title, textContent: article.textContent,
+        })) });
+        if (!blurb.trim()) throw new Error('Empty question context');
+        await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
+      }
+      const { bullets } = await provider.generateOverviewBullets({
+        question, verdict: { label: verdict.verdictLabel, confidence: verdict.confidence },
+        stances: evidence.map(({ article, articleAnalysisAttempt }) => ({
+          articleTitle: article.title, outletName: article.outlet.name,
+          stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
+        })),
+      });
+      if (!bullets.some((bullet) => bullet.trim())) throw new Error('Empty verdict overview');
+      await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
+      await context.heartbeat();
+    }
+    if (cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
+      where: { articleId: { in: cursor.selectedIds }, editorialRunId: null,
+        topic: { moderationStatus: 'approved', questions: { some: { isActive: true } } } },
+      data: { editorialRunId: context.runId },
+    });
+    return { kind: 'completed', metrics: { processed: verdicts.length } };
   };
 
   return adapters;

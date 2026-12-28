@@ -60,11 +60,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
         })),
       ] };
     },
-    discoverQuestionsFromArticles: async ({ articles }) => ({ questions: [{
+    discoverQuestionsFromArticles: async ({ articles, topic }) => ({ questions: topic.id === existing.id ? [] : [{
       questionText: 'Does fixture climate policy work?', confidence: 0.95, articleIds: [articles[0].id],
     }] }),
     validateQuestion: async () => ({ isValid: true, overallConfidence: 0.9,
       checks: checks.map((name) => ({ name, passed: true, confidence: 0.9 })) }),
+    generateQuestionContextBlurb: async () => ({ blurb: 'Fixture context' }),
+    generateOverviewBullets: async () => ({ bullets: ['Fixture verdict evidence'] }),
     batchClassifyStances: async ({ items }) => {
       paid += items.length;
       return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
@@ -110,32 +112,40 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await prisma.outlet.update({ where: { id: outlet.id }, data: { rssFeeds: [] } });
   await prisma.topic.update({ where: { name: names[0] }, data: { moderationStatus: 'approved' } });
   await prisma.topic.update({ where: { name: names[1] }, data: { moderationStatus: 'rejected' } });
-  const second = await run(true);
+  const second = await run();
   assert.equal(second.article_extraction.claimed, 0);
   assert.equal(second.question_discovery.discovered, 1);
   assert.equal(second.question_validation.validated, 1);
-  assert.equal(second.stance_classification.stored, 2);
+  assert.equal(second.stance_classification.stored, 0);
+  assert.equal(paid, 0);
+  const draft = await prisma.question.findFirstOrThrow();
+  assert.equal(draft.validationStatus, 'validated');
+  assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
   await send('2026-12-22T11:00Z');
-  assert.equal(mail.size, 1);
+  assert.equal(mail.size, 2);
+  await prisma.question.update({ where: { id: draft.id }, data: { isActive: true } });
+  const interrupted = await run(true);
+  assert.equal(interrupted.stance_classification.stored, 2);
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
+  assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
   assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');
-  assert.equal(mail.size, 1);
+  assert.equal(mail.size, 2);
   visible = true;
   await Promise.all([send('2026-12-22T12:04Z'), send('2026-12-22T12:04Z')]);
-  assert.equal(mail.size, 2);
+  assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: new Date('2026-12-30T12:00Z') });
   assert.equal((await report()).email.pendingResults, 0);
-  assert.match([...mail.values()][1], /Does fixture climate policy work/);
+  assert.match([...mail.values()][2], /Does fixture climate policy work/);
   assert.equal(await prisma.question.count(), 1);
   await run();
   await send('2026-12-23T12:00Z');
   assert.equal(paid, 2);
-  assert.equal(mail.size, 2);
-  await send('2026-12-28T12:00Z');
   assert.equal(mail.size, 3);
+  await send('2026-12-28T12:00Z');
+  assert.equal(mail.size, 4);
   await prisma.topic.update({ where: { name: names[2] }, data: { moderationStatus: 'approved' } });
   let attempts = 0;
   provider.discoverQuestionsFromArticles = async ({ articles }) => {
@@ -149,9 +159,9 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(attempts, 1);
   assert.equal((await report()).email.pendingResults, 1);
   await send('2026-12-29T12:00Z');
-  assert.equal(mail.size, 3);
+  assert.equal(mail.size, 4);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
-  assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 3);
+  assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 4);
 });
 
 test('weekly key changes at UTC Monday across year boundaries', () => {
