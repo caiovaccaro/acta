@@ -402,6 +402,7 @@ export function createProductionStageAdapters(
       let stored = 0;
       let skipped = 0;
       let noQuestionMatch = 0;
+      const blockedEditorialQuestions = new Set<string>();
       let classificationAttempts = 0;
       const affectedQuestionIds = new Set<string>();
 
@@ -437,6 +438,7 @@ export function createProductionStageAdapters(
         // A worker may have saved attempts before losing its stage checkpoint.
         // Keep those articles inside the cap and never pay for a saved pair again.
         const excludedIds = new Set(questions.filter((question) => awaitsEditorialApproval(question.validationResults)).map(({ id }) => id));
+        for (const id of excludedIds) blockedEditorialQuestions.add(id);
         const prior = article.articleAnalysisAttempts.filter(({ questionId }) => !weekly || !excludedIds.has(questionId));
         recoveredAttempts += prior.length;
         const completed = new Set(prior.map(({ questionId }) => questionId));
@@ -484,6 +486,7 @@ export function createProductionStageAdapters(
           ...metrics,
           attempted: selectedIds.length,
           noQuestionMatch,
+          blockedEditorialQuestions: blockedEditorialQuestions.size,
           classificationAttempts,
           recoveredAttempts,
           unlinkedAttempts: classificationAttempts - stored,

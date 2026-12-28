@@ -58,45 +58,48 @@ export async function PUT(
       topicId,
     } = body;
 
-    const current = await prisma.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, topic: { select: { moderationStatus: true } } } });
-    const review = current.validationResults;
-    const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
-      && 'editorialApproved' in review;
-    const activateDraft = editorialApproval && isActive === true;
-    if (activateDraft && (
-      body.approveEditorialQuestion !== true ||
-      current.validationStatus !== 'validated' ||
-      validationStatus !== 'validated' ||
-      current.topic.moderationStatus !== 'approved' ||
-      (topicId && topicId !== current.topicId)
-    )) return NextResponse.json({ error: 'Explicit approval of a validated draft is required' }, { status: 409 });
+    return await prisma.$transaction(async (tx) => {
+      const current = await tx.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, topic: { select: { moderationStatus: true } } } });
+      const review = current.validationResults;
+      const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
+        && 'editorialApproved' in review;
+      const activateDraft = editorialApproval && isActive === true;
+      if (activateDraft && topicId && topicId !== current.topicId) {
+        return NextResponse.json({ error: 'Save topic changes before approving the question.' }, { status: 409 });
+      }
+      if (activateDraft && (
+        body.approveEditorialQuestion !== true ||
+        current.validationStatus !== 'validated' ||
+        validationStatus !== 'validated' ||
+        current.topic.moderationStatus !== 'approved'
+      )) return NextResponse.json({ error: 'Explicit approval of a validated draft is required' }, { status: 409 });
 
-    const question = await prisma.question.update({
-      where: {
-        id: params.id,
-        updatedAt: current.updatedAt,
-        topicId: current.topicId,
-        validationStatus: current.validationStatus,
-        ...(activateDraft ? { topic: { moderationStatus: 'approved' } } : {}),
-      },
-      data: {
-        questionText,
-        contextBlurb: contextBlurb || null,
-        validationStatus: validationStatus || 'pending',
-        isActive: isActive ?? false,
-        ...(editorialApproval ? {
-          validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
-        } : {}),
-        suggestions: suggestions || [],
-        isFeatured: isFeatured ?? undefined,
-        featuredOrder: featuredOrder ?? undefined,
-        topicId: topicId || undefined,
-      },
-    });
+      const question = await tx.question.update({
+        where: {
+          id: params.id,
+          updatedAt: current.updatedAt,
+          topicId: current.topicId,
+          validationStatus: current.validationStatus,
+        },
+        data: {
+          questionText,
+          contextBlurb: contextBlurb || null,
+          validationStatus: validationStatus || 'pending',
+          isActive: isActive ?? false,
+          ...(editorialApproval ? {
+            validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
+          } : {}),
+          suggestions: suggestions || [],
+          isFeatured: isFeatured ?? undefined,
+          featuredOrder: featuredOrder ?? undefined,
+          topicId: topicId || undefined,
+        },
+      });
 
-    return NextResponse.json(question);
+      return NextResponse.json(question);
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2025' || error.code === 'P2034')) {
       return NextResponse.json({ error: 'Question changed. Refresh before saving.' }, { status: 409 });
     }
     console.error('Error updating question:', error);
