@@ -23,7 +23,10 @@ async function updateQuestion(id: string, data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to update question');
+  if (!res.ok) {
+    const result = await res.json().catch(() => null);
+    throw new Error(result?.error || 'Failed to update question');
+  }
   return res.json();
 }
 
@@ -123,6 +126,7 @@ export default function EditQuestion() {
         contextBlurb,
         validationStatus: 'validated',
         approveEditorialQuestion: true,
+        expectedUpdatedAt: question.updatedAt,
         topicId,
         isActive: true,
         suggestions,

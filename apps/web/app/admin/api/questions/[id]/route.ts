@@ -64,8 +64,11 @@ export async function PUT(
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
       const activateDraft = editorialApproval && isActive === true;
-      if (activateDraft && topicId && topicId !== current.topicId) {
-        return NextResponse.json({ error: 'Save topic changes before approving the question.' }, { status: 409 });
+      if (editorialApproval && current.validationStatus === 'validated' && topicId && topicId !== current.topicId) {
+        return NextResponse.json({ error: 'A validated draft cannot change topics. Create a new draft under the intended topic.' }, { status: 409 });
+      }
+      if (activateDraft && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+        return NextResponse.json({ error: 'Question changed. Reload and review the latest draft before approving.' }, { status: 409 });
       }
       if (activateDraft && (
         body.approveEditorialQuestion !== true ||
