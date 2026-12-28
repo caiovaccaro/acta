@@ -138,6 +138,14 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   });
   const concurrent = await Promise.all([activate(), activate()]);
   assert.deepEqual(concurrent.map(({ count }) => count).sort(), [0, 1]);
+  const activated = await prisma.question.findUniqueOrThrow({ where: { id: draft.id } });
+  assert.equal(activated.isActive, true);
+  assert.equal(activated.validationResults.editorialApproved, true);
+  assert.equal(activated.validationStatus, 'validated');
+  assert.equal(activated.topicId, draft.topicId);
+  await assert.rejects(prisma.question.update({
+    where: { id: draft.id }, data: { validationResults: { editorialApproved: false } },
+  }), /questions_editorial_activation_check/);
   const interrupted = await run(true);
   assert.equal(interrupted.stance_classification.stored, 2);
   const generateOverview = provider.generateOverviewBullets;
@@ -155,7 +163,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);
   visible = true;
-  await Promise.all([send('2026-12-22T12:04Z'), send('2026-12-22T12:04Z')]);
+  await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: new Date('2026-12-30T12:00Z') });
   assert.equal((await report()).email.pendingResults, 0);

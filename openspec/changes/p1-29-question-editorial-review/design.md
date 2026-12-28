@@ -9,3 +9,5 @@ Process retained approved-topic evidence before fresh work, with a seven-day eli
 Exercise the workflow in disposable PostgreSQL with simulated providers. Live verification uses bounded production slices and actual editorial approvals.
 
 Review links use the existing authenticated admin routes. The admin middleware requires a verified session for the page and the mutation. The worker records pending editorial approval separately from activation. Empty generated content defers completion for a retry. The live production run is a post-deployment acceptance test and uses actual editorial decisions.
+
+Compatibility keeps questions created before this workflow eligible without an editorial marker. The database rejects activation when a tracked draft carries any value other than boolean true. Approval updates activation, validation state and the marker atomically. Admin session checks apply to reads, updates and deletes. Existing approved topic convergence can move questions to a surviving topic, so draft topic immutability is enforced in the edit route.
