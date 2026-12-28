@@ -144,6 +144,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(activated.validationResults.editorialApproved, true);
   assert.equal(activated.validationStatus, 'validated');
   assert.equal(activated.topicId, draft.topicId);
+  const staleEdit = await prisma.question.updateMany({
+    where: { id: draft.id, updatedAt: draft.updatedAt, validationStatus: 'validated' },
+    data: { topicId: existing.id, isActive: false, validationStatus: 'pending',
+      validationResults: { editorialApproved: false } },
+  });
+  assert.equal(staleEdit.count, 0);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: draft.id } })).topicId, draft.topicId);
   await assert.rejects(prisma.question.update({
     where: { id: draft.id }, data: { validationResults: { editorialApproved: false } },
   }), /questions_editorial_activation_check/);

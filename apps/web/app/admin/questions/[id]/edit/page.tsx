@@ -35,7 +35,7 @@ export default function EditQuestion() {
   const params = useParams();
   const id = params?.id as string;
 
-  const { data: question, isLoading } = useQuery({
+  const { data: question, isLoading, refetch } = useQuery({
     queryKey: ['question', id],
     queryFn: () => fetchQuestion(id),
     enabled: !!id,
@@ -209,7 +209,23 @@ export default function EditQuestion() {
         <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-border-light p-6 shadow-sm">
           {error && (
             <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-800">
-              {error}
+              <p>{error}</p>
+              {error.startsWith('Question changed.') && (
+                <button type="button" className="mt-2 underline" onClick={async () => {
+                  const { data, isSuccess } = await refetch();
+                  if (isSuccess) {
+                    setQuestionText(data.questionText || '');
+                    setContextBlurb(data.contextBlurb || '');
+                    setValidationStatus(data.validationStatus || 'pending');
+                    setTopicId(data.topicId || '');
+                    setIsActive(data.isActive || false);
+                    setSuggestions(data.suggestions || []);
+                    setError('');
+                  }
+                }}>
+                  Reload latest draft
+                </button>
+              )}
             </div>
           )}
 
