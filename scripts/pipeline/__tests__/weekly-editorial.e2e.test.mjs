@@ -127,7 +127,17 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await assert.rejects(prisma.question.update({ where: { id: draft.id }, data: { isActive: true } }),
     /questions_editorial_activation_check/);
   assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: draft.id } })).isActive, false);
-  await prisma.question.update({ where: { id: draft.id }, data: { isActive: true, validationResults: { editorialApproved: true } } });
+  for (const invalid of [null, 'true', 1]) {
+    await assert.rejects(prisma.question.update({
+      where: { id: draft.id }, data: { isActive: true, validationResults: { editorialApproved: invalid } },
+    }), /questions_editorial_activation_check/);
+  }
+  const activate = () => prisma.question.updateMany({
+    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated' },
+    data: { isActive: true, validationResults: { editorialApproved: true } },
+  });
+  const concurrent = await Promise.all([activate(), activate()]);
+  assert.deepEqual(concurrent.map(({ count }) => count).sort(), [0, 1]);
   const interrupted = await run(true);
   assert.equal(interrupted.stance_classification.stored, 2);
   const generateOverview = provider.generateOverviewBullets;

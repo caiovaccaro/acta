@@ -105,7 +105,7 @@ export async function PUT(
     if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2025' || error.code === 'P2034')) {
       return NextResponse.json({ error: 'Question changed. Refresh before saving.' }, { status: 409 });
     }
-    console.error('Error updating question:', error);
+    console.error('Admin question update failed');
     return NextResponse.json(
       { error: 'Failed to update question' },
       { status: 500 }
@@ -118,13 +118,15 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
     await prisma.question.delete({
       where: { id: params.id },
     });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting question:', error);
+    console.error('Admin question deletion failed');
     return NextResponse.json(
       { error: 'Failed to delete question' },
       { status: 500 }
