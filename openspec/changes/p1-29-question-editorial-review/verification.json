@@ -25,7 +25,8 @@
     "apps/web/middleware.ts",
     "apps/web/app/admin/questions/[id]/edit/page.tsx",
     "scripts/testing/test-weekly-editorial.sh",
-    "modules/db/prisma/migrations/20261228130000_question_editorial_approval/migration.sql"
+    "modules/db/prisma/migrations/20261228130000_question_editorial_approval/migration.sql",
+    "apps/web/lib/editorialApproval.ts"
   ],
   "trackedPaths": [
     "openspec/changes/p1-29-question-editorial-review/design.md",
@@ -41,7 +42,8 @@
     "apps/web/middleware.ts",
     "apps/web/app/admin/questions/[id]/edit/page.tsx",
     "scripts/testing/test-weekly-editorial.sh",
-    "modules/db/prisma/migrations/20261228130000_question_editorial_approval/migration.sql"
+    "modules/db/prisma/migrations/20261228130000_question_editorial_approval/migration.sql",
+    "apps/web/lib/editorialApproval.ts"
   ],
   "issue": "CAI-273",
   "reportPath": "governance-reports/CAI-273.json"

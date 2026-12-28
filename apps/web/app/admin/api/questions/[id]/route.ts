@@ -1,3 +1,4 @@
+import { editorialDraftConflict } from '@/lib/editorialApproval';
 import { cookies } from 'next/headers';
 import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
@@ -65,19 +66,10 @@ export async function PUT(
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
-      const activateDraft = editorialApproval && isActive === true;
-      if (editorialApproval && current.validationStatus === 'validated' && topicId && topicId !== current.topicId) {
-        return NextResponse.json({ error: 'A validated draft cannot change topics. Create a new draft under the intended topic.' }, { status: 409 });
+      if (editorialApproval) {
+        const conflict = editorialDraftConflict(current, body);
+        if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
       }
-      if (editorialApproval && body.expectedUpdatedAt !== current.updatedAt.toISOString()) {
-        return NextResponse.json({ error: 'Question changed. Reload and review the latest draft before approving.' }, { status: 409 });
-      }
-      if (activateDraft && (
-        body.approveEditorialQuestion !== true ||
-        current.validationStatus !== 'validated' ||
-        validationStatus !== 'validated' ||
-        current.topic.moderationStatus !== 'approved'
-      )) return NextResponse.json({ error: 'Explicit approval of a validated draft is required' }, { status: 409 });
 
       const question = await tx.question.update({
         where: {

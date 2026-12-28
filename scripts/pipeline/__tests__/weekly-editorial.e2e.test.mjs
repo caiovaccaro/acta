@@ -1,3 +1,4 @@
+import { editorialDraftConflict } from '../../../apps/web/lib/editorialApproval.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
@@ -196,4 +197,15 @@ test('one digest, approval with empty feeds, verified results and safe retries',
 test('weekly key changes at UTC Monday across year boundaries', () => {
   assert.equal(weekKey(new Date('2027-01-03T23:59:59Z')), 'weekly/2026-12-28');
   assert.equal(weekKey(new Date('2027-01-04T00:00:00Z')), 'weekly/2027-01-04');
+});
+
+test('editorial activation rejects stale versions, moved topics and missing confirmation', () => {
+  const current = { updatedAt: new Date('2026-12-22T12:00Z'), topicId: 'original',
+    validationStatus: 'validated', topic: { moderationStatus: 'approved' } };
+  const approval = { expectedUpdatedAt: current.updatedAt.toISOString(), topicId: current.topicId,
+    validationStatus: 'validated', isActive: true, approveEditorialQuestion: true };
+  assert.equal(editorialDraftConflict(current, approval), null);
+  assert.match(editorialDraftConflict(current, { ...approval, expectedUpdatedAt: 'stale' }), /Reload/);
+  assert.match(editorialDraftConflict(current, { ...approval, topicId: 'other' }), /cannot change topics/);
+  assert.match(editorialDraftConflict(current, { ...approval, approveEditorialQuestion: undefined }), /Explicit approval/);
 });
