@@ -1,3 +1,5 @@
+import { cookies } from 'next/headers';
+import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/prisma';
@@ -42,6 +44,8 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
+    if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
     const body = await request.json();
     const {
       questionText,
@@ -54,12 +58,19 @@ export async function PUT(
       topicId,
     } = body;
 
-    const current = await prisma.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true } });
+    const current = await prisma.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, topic: { select: { moderationStatus: true } } } });
     const review = current.validationResults;
     const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
       && 'editorialApproved' in review;
+    if (editorialApproval && isActive === true && (
+      validationStatus !== 'validated' || current.topic.moderationStatus !== 'approved'
+      || (topicId && topicId !== current.topicId)
+      || (review.editorialApproved !== true && (
+        body.approveEditorialQuestion !== true || current.validationStatus !== 'validated'
+      ))
+    )) return NextResponse.json({ error: 'Explicit approval of a validated draft is required' }, { status: 409 });
     const question = await prisma.question.update({
-      where: { id: params.id },
+      where: { id: params.id, updatedAt: current.updatedAt },
       data: {
         questionText,
         contextBlurb: contextBlurb || null,

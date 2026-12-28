@@ -122,6 +122,7 @@ export default function EditQuestion() {
         questionText,
         contextBlurb,
         validationStatus: 'validated',
+        approveEditorialQuestion: true,
         topicId,
         isActive: true,
         suggestions,

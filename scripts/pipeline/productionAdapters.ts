@@ -436,7 +436,8 @@ export function createProductionStageAdapters(
           .map((match) => match.question);
         // A worker may have saved attempts before losing its stage checkpoint.
         // Keep those articles inside the cap and never pay for a saved pair again.
-        const prior = article.articleAnalysisAttempts;
+        const excludedIds = new Set(questions.filter((question) => awaitsEditorialApproval(question.validationResults)).map(({ id }) => id));
+        const prior = article.articleAnalysisAttempts.filter(({ questionId }) => !weekly || !excludedIds.has(questionId));
         recoveredAttempts += prior.length;
         const completed = new Set(prior.map(({ questionId }) => questionId));
         const pending = cappedQuestions
@@ -509,9 +510,13 @@ export function createProductionStageAdapters(
       });
       const cursor = classification?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[]; approvedIds?: string[] } | null;
       const metrics = classification?.metrics as { affectedQuestionIds?: string[] } | null;
-      const questionIds = cursor?.affectedQuestionIds
+      const candidates = cursor?.affectedQuestionIds
         ?? metrics?.affectedQuestionIds
         ?? [];
+      const questionIds = weekly && candidates.length ? (await options.db.question.findMany({
+        where: { id: { in: candidates }, isActive: true, topic: { moderationStatus: 'approved' } },
+        select: { id: true, validationResults: true },
+      })).filter((q) => !awaitsEditorialApproval(q.validationResults)).map(({ id }) => id) : candidates;
       const verdicts = questionIds.length > 0
         ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)
         : [];
@@ -540,7 +545,8 @@ export function createProductionStageAdapters(
       include: { question: { include: { topic: true } } },
     }) : [];
     let deferred = 0;
-    for (const verdict of verdicts) {
+    const approvedVerdicts = verdicts.filter(({ question }) => !awaitsEditorialApproval(question.validationResults));
+    for (const verdict of approvedVerdicts) {
       const evidence = await options.db.articleStance.findMany({
         where: { questionId: verdict.questionId, articleAnalysisAttempt: { month: verdict.month } },
         include: { article: { include: { outlet: true } }, articleAnalysisAttempt: true },
@@ -569,10 +575,11 @@ export function createProductionStageAdapters(
     }
     if (!deferred && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
       where: { articleId: { in: cursor.selectedIds }, editorialRunId: null,
-        topic: { moderationStatus: 'approved', questions: { some: { isActive: true } } } },
+        topic: { moderationStatus: 'approved', questions: { some: { isActive: true },
+          none: { isActive: true, validationResults: { path: ['editorialApproved'], equals: false } } } } },
       data: { editorialRunId: context.runId },
     });
-    return { kind: 'completed', metrics: { processed: verdicts.length - deferred, deferred } };
+    return { kind: 'completed', metrics: { processed: approvedVerdicts.length - deferred, deferred } };
   };
 
   return adapters;
