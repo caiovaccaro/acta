@@ -99,15 +99,19 @@ export default function AdminTopics() {
     })
   );
 
+  const [sort, setSort] = useState('featured');
   const [showExcluded, setShowExcluded] = useState(false);
   const { data: allTopics, isLoading } = useQuery({
     queryKey: ['admin-topics'],
     queryFn: fetchTopics,
   });
 
-  const topics = useMemo(() => allTopics?.filter((topic: any) =>
-    showExcluded || (!topic.exclusion && topic.moderationStatus !== 'rejected')
-  ), [allTopics, showExcluded]);
+  const topics = useMemo(() => {
+    const visible = allTopics?.filter((topic: any) => showExcluded || (!topic.exclusion && topic.moderationStatus !== 'rejected'));
+    if (!visible || sort === 'featured') return visible;
+    const direction = sort === 'created-asc' ? 1 : -1;
+    return visible.sort((a: any, b: any) => direction * (Date.parse(a.createdAt) - Date.parse(b.createdAt)) || a.id.localeCompare(b.id));
+  }, [allTopics, showExcluded, sort]);
 
   const batchMutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: 'approve' | 'reject' }) =>
@@ -165,7 +169,7 @@ export default function AdminTopics() {
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (sort !== 'featured' || !over || active.id === over.id) return;
 
     const current = orderedTopics.length ? orderedTopics : topics || [];
     const oldIndex = current.findIndex((t: any) => t.id === active.id);
@@ -203,6 +207,16 @@ export default function AdminTopics() {
           setShowExcluded(event.target.checked);
         }} />
         Show rejected and excluded topics
+      </label>
+
+      <label className="mb-4 flex items-center gap-2 text-sm">
+        Sort topics
+        <select value={sort} onChange={(event) => { setSort(event.target.value); setOrderedTopics([]); }}>
+          <option value="featured">Featured order</option>
+          <option value="created-desc">Created, newest first</option>
+          <option value="created-asc">Created, oldest first</option>
+
+        </select>
       </label>
 
       {selectedIds.size > 0 && (

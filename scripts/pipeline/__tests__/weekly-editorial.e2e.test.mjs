@@ -1,3 +1,4 @@
+import { buildEditorialReceipt } from '../editorialReceipt.ts';
 import { editorialDraftConflict, editorialUpdateError } from '../../../apps/web/lib/editorialApproval.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -101,12 +102,18 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     { name: 'Israel Gaza war', moderationStatus: 'rejected' },
     ...hidden.map((name) => ({ name, moderationStatus: 'pending' })),
   ] });
+  await prisma.topic.updateMany({
+    where: { name: { in: names } }, data: { createdAt: new Date('2026-12-21T09:00Z') },
+  });
+  await prisma.topic.create({ data: { name: 'Old pending fixture', moderationStatus: 'pending',
+    createdAt: new Date('2026-12-14T10:00Z') } });
   const send = (time) => deliverEditorialMail(prisma, env, new Date(time), transport);
   await assert.rejects(send('2026-12-21T10:00Z'), /not confirmed/);
   await Promise.all([send('2026-12-21T10:03Z'), send('2026-12-21T10:03Z')]);
   assert.equal(mail.size, 1);
   const digest = await prisma.editorialMail.findUniqueOrThrow({ where: { key: 'weekly/2026-12-21' } });
   assert.equal(digest.topicIds.length, names.length);
+  assert.ok(!digest.body.includes('Old pending fixture'));
   for (const name of hidden) assert.ok(!digest.body.includes(name));
   assert.equal(await prisma.topic.count({ where: { name: { in: hidden }, moderationStatus: 'pending' } }), hidden.length);
   for (const name of names) assert.ok([...mail.values()][0].includes(name));
@@ -177,6 +184,16 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
+  const receiptRun = await prisma.pipelineRun.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+  const pending = await prisma.topic.findUniqueOrThrow({ where: { name: names[2] } });
+  const receipt = await buildEditorialReceipt(prisma, receiptRun.id, env.ACTA_PUBLIC_URL, env.ACTA_ADMIN_URL, [pending]);
+  assert.match(receipt, /Fixture verdict evidence/);
+  assert.match(receipt, /Does fixture climate policy work/);
+  assert.match(receipt, /https:\/\/example.invalid\/questions\//);
+  assert.ok(!receipt.includes('/admin/topics/' + pending.id + '/edit'));
+  assert.match(receipt, /Questions ready for review from this run \(0\)/);
+  assert.match(receipt, /New topics awaiting review from this run \(0\)/);
+
   assert.equal(paid, 2);
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);

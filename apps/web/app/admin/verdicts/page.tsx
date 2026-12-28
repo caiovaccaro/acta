@@ -1,10 +1,11 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import Link from 'next/link';
 
-async function fetchVerdicts() {
-  const res = await fetch('/admin/api/verdicts');
+async function fetchVerdicts(sort: string) {
+  const res = await fetch('/admin/api/verdicts?sort=' + sort);
   if (!res.ok) throw new Error('Failed to fetch verdicts');
   return res.json();
 }
@@ -21,15 +22,25 @@ function getVerdictLabel(verdict: string) {
 }
 
 export default function AdminVerdicts() {
+  const [sort, setSort] = useState('desc');
   const { data: verdicts, isLoading } = useQuery({
-    queryKey: ['admin-verdicts'],
-    queryFn: fetchVerdicts,
+    queryKey: ['admin-verdicts', sort],
+    queryFn: () => fetchVerdicts(sort),
   });
 
   return (
     <div>
       <h1 className="text-3xl font-black text-text-main mb-2">Verdicts Management</h1>
       <p className="text-text-muted mb-6">View and manage verdicts for all questions</p>
+
+      <label className="mb-4 flex items-center gap-2 text-sm">
+        Sort verdicts by last updated
+        <select value={sort} onChange={(event) => setSort(event.target.value)}>
+          <option value="desc">Newest first</option>
+          <option value="asc">Oldest first</option>
+
+        </select>
+      </label>
 
       {isLoading ? (
         <div className="text-text-muted">Loading verdicts...</div>

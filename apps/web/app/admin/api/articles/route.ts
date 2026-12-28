@@ -26,7 +26,7 @@ export async function GET(request: Request) {
       where,
       take: limit,
       skip: offset,
-      orderBy: { extractedAt: 'desc' },
+      orderBy: [{ extractedAt: new URL(request.url).searchParams.get('sort') === 'asc' ? 'asc' : 'desc' }, { id: 'asc' }],
       include: {
         outlet: true,
         topicArticles: {
