@@ -1,4 +1,4 @@
-import { editorialDraftConflict } from '../../../apps/web/lib/editorialApproval.ts';
+import { editorialDraftConflict, editorialUpdateError } from '../../../apps/web/lib/editorialApproval.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
@@ -225,4 +225,12 @@ test('editorial activation rejects stale versions, moved topics and missing conf
   assert.match(editorialDraftConflict(current, { ...approval, expectedUpdatedAt: 'stale' }), /Reload/);
   assert.match(editorialDraftConflict(current, { ...approval, topicId: 'other' }), /cannot change topics/);
   assert.match(editorialDraftConflict(current, { ...approval, approveEditorialQuestion: undefined }), /Explicit approval/);
+});
+
+test('question edits reject client-supplied approval records and invalid flags', () => {
+  assert.match(editorialUpdateError({ validationResults: { editorialApproved: true } }), /managed by the server/);
+  assert.match(editorialUpdateError({ editorialApproved: true }), /managed by the server/);
+  assert.match(editorialUpdateError({ approveEditorialQuestion: 'true' }), /must be a boolean/);
+  assert.match(editorialUpdateError({ isActive: 1 }), /must be a boolean/);
+  assert.equal(editorialUpdateError({ isActive: true, approveEditorialQuestion: true }), null);
 });

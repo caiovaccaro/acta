@@ -1,4 +1,4 @@
-import { editorialDraftConflict } from '@/lib/editorialApproval';
+import { editorialDraftConflict, editorialUpdateError } from '@/lib/editorialApproval';
 import { cookies } from 'next/headers';
 import { ADMIN_SESSION_COOKIE, verifySessionTokenEdge } from '@/lib/adminAuthEdge';
 import { NextResponse } from 'next/server';
@@ -49,7 +49,9 @@ export async function PUT(
   try {
     const session = await verifySessionTokenEdge(cookies().get(ADMIN_SESSION_COOKIE)?.value);
     if (!session) return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    const invalid = editorialUpdateError(body);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
     const {
       questionText,
       contextBlurb,

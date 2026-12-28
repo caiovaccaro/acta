@@ -13,6 +13,16 @@ interface DraftEdit {
   isActive?: unknown;
 }
 
+export function editorialUpdateError(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Expected a question update object.';
+  if ('validationResults' in body || 'editorialApproved' in body) return 'Approval records are managed by the server.';
+  if ('approveEditorialQuestion' in body && typeof body.approveEditorialQuestion !== 'boolean') {
+    return 'Approval confirmation must be a boolean.';
+  }
+  if ('isActive' in body && typeof body.isActive !== 'boolean') return 'Active status must be a boolean.';
+  return null;
+}
+
 export function editorialDraftConflict(current: DraftVersion, edit: DraftEdit): string | null {
   if (edit.expectedUpdatedAt !== current.updatedAt.toISOString()) {
     return 'Question changed. Reload and review the latest draft before saving.';
