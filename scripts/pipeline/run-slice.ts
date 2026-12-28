@@ -21,7 +21,8 @@ process.exitCode = result.exitCode;
 
 if (weekly && result.summary.status === 'completed') {
   try {
-    await deliverEditorialMail(prisma, process.env);
+    const receiptRunId = result.summary.trigger === 'manual' ? result.summary.runId ?? undefined : undefined;
+    await deliverEditorialMail(prisma, process.env, new Date(), fetch, receiptRunId);
   } catch {
     console.error('Editorial notification failed. Check the durable delivery record.');
     process.exitCode = 1;

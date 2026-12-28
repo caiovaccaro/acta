@@ -38,12 +38,14 @@ async function fetchQuestions(params: {
   timeRange: TimeRange;
   activeFilter: ActiveFilter;
   search: string;
+  sort: string;
 }) {
   const searchParams = new URLSearchParams({
     limit: PAGE_SIZE.toString(),
     offset: params.offset.toString(),
     timeRange: params.timeRange,
     activeFilter: params.activeFilter,
+    sort: params.sort,
   });
   if (params.topicId) searchParams.set('topicId', params.topicId);
   if (params.search.trim()) searchParams.set('search', params.search.trim());
@@ -162,6 +164,7 @@ function AdminQuestionsContent() {
   const [offset, setOffset] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isConvergenceModalOpen, setIsConvergenceModalOpen] = useState(false);
+  const [sort, setSort] = useState('featured');
   const [orderedQuestions, setOrderedQuestions] = useState<any[]>([]);
   const queryClient = useQueryClient();
   const sensors = useSensors(
@@ -184,6 +187,7 @@ function AdminQuestionsContent() {
       timeRange,
       activeFilter,
       debouncedSearch,
+      sort,
       offset,
     ],
     queryFn: () =>
@@ -193,6 +197,7 @@ function AdminQuestionsContent() {
         timeRange,
         activeFilter,
         search: debouncedSearch,
+        sort,
       }),
   });
 
@@ -269,7 +274,7 @@ function AdminQuestionsContent() {
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (sort !== 'featured' || !over || active.id === over.id) return;
 
     const current = orderedQuestions.length ? orderedQuestions : questions || [];
     const oldIndex = current.findIndex((q: any) => q.id === active.id);
@@ -286,6 +291,15 @@ function AdminQuestionsContent() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-3xl font-black text-text-main mb-2">Questions Management</h1>
+      <label className="mb-4 flex items-center gap-2 text-sm">
+        Sort questions
+        <select value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
+          <option value="featured">Featured order</option>
+          <option value="created-desc">Created, newest first</option>
+          <option value="created-asc">Created, oldest first</option>
+
+        </select>
+      </label>
           <p className="text-text-muted">Manage questions and their validation status</p>
         </div>
         <Link
