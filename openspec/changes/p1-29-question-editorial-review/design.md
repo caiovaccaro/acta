@@ -7,3 +7,5 @@ Process retained approved-topic evidence before fresh work, with a seven-day eli
 ## Verification
 
 Exercise the workflow in disposable PostgreSQL with simulated providers. Live verification uses bounded production slices and actual editorial approvals.
+
+Review links use the existing authenticated admin routes. The admin middleware requires a verified session for the page and the mutation. The worker records pending editorial approval separately from activation. Empty generated content defers completion for a retry. The live production run is a post-deployment acceptance test and uses actual editorial decisions.

@@ -124,7 +124,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(await prisma.verdict.count(), 0);
   await send('2026-12-22T11:00Z');
   assert.equal(mail.size, 2);
-  await prisma.question.update({ where: { id: draft.id }, data: { isActive: true } });
+  await prisma.question.update({ where: { id: draft.id }, data: { isActive: true, validationResults: { editorialApproved: true } } });
   const interrupted = await run(true);
   assert.equal(interrupted.stance_classification.stored, 2);
   const recovered = await run();

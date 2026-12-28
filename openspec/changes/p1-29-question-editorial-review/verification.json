@@ -20,7 +20,9 @@
     "scripts/pipeline/editorialCycle.ts",
     "scripts/pipeline/editorialMail.ts",
     "scripts/pipeline/productionAdapters.ts",
-    "openspec/changes/p1-29-question-editorial-review/verification.json"
+    "openspec/changes/p1-29-question-editorial-review/verification.json",
+    "apps/web/app/admin/api/questions/[id]/route.ts",
+    "apps/web/middleware.ts"
   ],
   "trackedPaths": [
     "openspec/changes/p1-29-question-editorial-review/design.md",
@@ -31,7 +33,9 @@
     "scripts/pipeline/editorialCycle.ts",
     "scripts/pipeline/editorialMail.ts",
     "scripts/pipeline/productionAdapters.ts",
-    "openspec/changes/p1-29-question-editorial-review/verification.json"
+    "openspec/changes/p1-29-question-editorial-review/verification.json",
+    "apps/web/app/admin/api/questions/[id]/route.ts",
+    "apps/web/middleware.ts"
   ],
   "issue": "CAI-273",
   "reportPath": "governance-reports/CAI-273.json"

@@ -105,7 +105,7 @@ export function installEditorialStages(
             topicId: topic.id, questionText: question.questionText.trim(), source: 'auto_discovered',
             discoveredAt: new Date(), discoveredFromArticles: evidence.map(({ id }) => id),
             sourceArticlesCount: evidence.length, confidence: question.confidence,
-            isActive: false, validationStatus: 'pending',
+            isActive: false, validationStatus: 'pending', validationResults: { editorialApproved: false },
           } });
           discovered++;
         }
@@ -135,7 +135,7 @@ export function installEditorialStages(
         where: { id: question.id, validationStatus: 'pending', topic: { moderationStatus: 'approved' } },
         data: {
           validationStatus: valid ? 'validated' : 'needs_reformulation', isActive: false,
-          validationResults: { checks: result.checks.map(({ name, passed }) => ({ name, passed })),
+          validationResults: { editorialApproved: false, checks: result.checks.map(({ name, passed }) => ({ name, passed })),
             overallConfidence: result.overallConfidence },
         },
       });

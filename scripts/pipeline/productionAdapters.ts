@@ -356,6 +356,10 @@ export function createProductionStageAdapters(
     },
   };
 
+  const awaitsEditorialApproval = (review: unknown) =>
+    review != null && typeof review === 'object' && 'editorialApproved' in review
+    && review.editorialApproved !== true;
+
   adapters.stance_classification = {
     stage: 'stance_classification',
     async run(context): Promise<StageOutcome> {
@@ -421,7 +425,8 @@ export function createProductionStageAdapters(
           orderBy: { id: 'asc' },
           include: { topic: true },
         });
-        const matches = await matchArticleToQuestions(article, questions, {
+        const eligibleQuestions = weekly ? questions.filter((question) => !awaitsEditorialApproval(question.validationResults)) : questions;
+        const matches = await matchArticleToQuestions(article, eligibleQuestions, {
           minConfidence: PRODUCTION_QUESTION_MATCH_MIN_CONFIDENCE,
         });
         const batchTopics = new Set(approved.map(({ id }) => id));
@@ -534,6 +539,7 @@ export function createProductionStageAdapters(
         question: { isActive: true, topic: { moderationStatus: 'approved' } } },
       include: { question: { include: { topic: true } } },
     }) : [];
+    let deferred = 0;
     for (const verdict of verdicts) {
       const evidence = await options.db.articleStance.findMany({
         where: { questionId: verdict.questionId, articleAnalysisAttempt: { month: verdict.month } },
@@ -547,7 +553,7 @@ export function createProductionStageAdapters(
         const { blurb } = await provider.generateQuestionContextBlurb({ question, articles: evidence.map(({ article }) => ({
           id: article.id, title: article.title, textContent: article.textContent,
         })) });
-        if (!blurb.trim()) throw new Error('Empty question context');
+        if (!blurb.trim()) { deferred++; await context.heartbeat(); continue; }
         await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
       }
       const { bullets } = await provider.generateOverviewBullets({
@@ -557,16 +563,16 @@ export function createProductionStageAdapters(
           stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
         })),
       });
-      if (!bullets.some((bullet) => bullet.trim())) throw new Error('Empty verdict overview');
+      if (!bullets.some((bullet) => bullet.trim())) { deferred++; await context.heartbeat(); continue; }
       await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
       await context.heartbeat();
     }
-    if (cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
+    if (!deferred && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({
       where: { articleId: { in: cursor.selectedIds }, editorialRunId: null,
         topic: { moderationStatus: 'approved', questions: { some: { isActive: true } } } },
       data: { editorialRunId: context.runId },
     });
-    return { kind: 'completed', metrics: { processed: verdicts.length } };
+    return { kind: 'completed', metrics: { processed: verdicts.length - deferred, deferred } };
   };
 
   return adapters;

@@ -54,6 +54,10 @@ export async function PUT(
       topicId,
     } = body;
 
+    const current = await prisma.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true } });
+    const review = current.validationResults;
+    const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
+      && 'editorialApproved' in review;
     const question = await prisma.question.update({
       where: { id: params.id },
       data: {
@@ -61,6 +65,9 @@ export async function PUT(
         contextBlurb: contextBlurb || null,
         validationStatus: validationStatus || 'pending',
         isActive: isActive ?? false,
+        ...(editorialApproval ? {
+          validationResults: { ...review, editorialApproved: isActive === true && validationStatus === 'validated' },
+        } : {}),
         suggestions: suggestions || [],
         isFeatured: isFeatured ?? undefined,
         featuredOrder: featuredOrder ?? undefined,
