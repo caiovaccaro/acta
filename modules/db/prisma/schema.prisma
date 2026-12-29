@@ -58,6 +58,7 @@ enum PipelineLeaseEventType {
 
 model PipelineRun {
   id             String            @id @default(uuid())
+  mode           String            @default("production")
   trigger        PipelineTrigger
   status         PipelineRunStatus @default(queued)
   startedAt      DateTime?

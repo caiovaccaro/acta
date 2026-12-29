@@ -12,11 +12,12 @@ within 48 hours, receipts delivered, and projected monthly cost below USD 50.
 | `max-runtime-minutes` | 285 |
 | `max-new-articles` | 20 |
 | `max-analysis-articles` | 20 |
-| `ACTA_LLM_MONTHLY_CEILING_USD` | 30.000000 |
+| `ACTA_LLM_MONTHLY_CEILING_USD` | 50.000000 |
 | `AUTO_APPROVE_TOPICS` | unset / false |
 
-Do not raise caps in a way that weakens the USD 30 application ceiling or the
-USD 50 operating ceiling.
+The application ceiling limits recorded model spend. The separate USD 50
+operating target still applies to total costs. Compare infrastructure and
+other invoices separately because they are outside the model ledger.
 
 ## Restart rule
 

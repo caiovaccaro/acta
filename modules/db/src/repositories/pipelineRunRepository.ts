@@ -20,7 +20,10 @@ export class PipelineRunConflictError extends Error {
   }
 }
 
+export type PipelineRunMode = "production" | "editorial_followup";
+
 export interface CreatePipelineRunInput {
+  mode?: PipelineRunMode;
   trigger: PipelineTrigger;
   deadlineAt?: Date;
   nextEligibleAt?: Date;
@@ -128,9 +131,11 @@ const RESUMABLE_STATUSES: PipelineRunStatus[] = [
 export async function findResumablePipelineRun(
   db: PrismaClient = prisma,
   now: Date = new Date(),
+  mode: PipelineRunMode = "production",
 ): Promise<(PipelineRun & { stageRuns: PipelineStageRun[] }) | null> {
   return db.pipelineRun.findFirst({
     where: {
+      mode,
       status: { in: RESUMABLE_STATUSES },
       OR: [{ nextEligibleAt: null }, { nextEligibleAt: { lte: now } }],
     },

@@ -135,8 +135,8 @@ npm run test:p1-08:regression
 ## Transactional monthly budget
 
 CAI-253 reserves conservative cost before each paid OpenAI call. Settled actual
-cost plus active reservations cannot exceed USD 30. Tests may lower
-`ACTA_LLM_MONTHLY_CEILING_USD`; values above 30 are clamped. CLI flags cannot
+cost plus active reservations cannot exceed USD 50. Operators and tests may lower
+`ACTA_LLM_MONTHLY_CEILING_USD`. Values above 50 are clamped. CLI flags cannot
 raise the ceiling. Abandoned reservations stay conservative until the owner
 lease is stale.
 
@@ -242,7 +242,7 @@ rate must stay below USD 50. `AUTO_APPROVE_TOPICS` stays false until that
 report is signed off in production.
 
 Steady-state slice caps: `--max-runtime-minutes=285`, `--max-new-articles=20`,
-`--max-analysis-articles=20`, application LLM ceiling USD 30.
+`--max-analysis-articles=20`, application LLM ceiling USD 50.
 
 See `documentation/pipeline-soak.md`.
 

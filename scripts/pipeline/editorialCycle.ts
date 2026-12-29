@@ -24,6 +24,44 @@ export async function pendingBatches(db: PrismaClient) {
   });
 }
 
+export async function currentApprovedTopicIds(db: PrismaClient, now = new Date()) {
+  const week = weekKey(now);
+  const weekStart = new Date(week.slice('weekly/'.length));
+  const digests = await db.editorialMail.findMany({
+    where: { key: { in: [week, week + '/complete'] }, acceptedAt: { not: null } }, select: { topicIds: true },
+  });
+  const topics = await db.topic.findMany({
+    where: { id: { in: digests.flatMap(({ topicIds }) => topicIds) }, moderationStatus: 'approved',
+      editorialBatchId: null, createdAt: { gte: weekStart, lte: now } },
+    select: { id: true },
+  });
+  return topics.map(({ id }) => id);
+}
+
+export async function hasEditorialFollowupWork(db: PrismaClient, now = new Date()) {
+  if ((await currentApprovedTopicIds(db, now)).length) return true;
+  const batches = await pendingBatches(db);
+  if (!batches.length) return false;
+  const ids = batches.map(({ id }) => id);
+  const weekStart = new Date(weekKey(now).slice('weekly/'.length));
+  const [questions, notified, undrafted] = await Promise.all([
+    db.question.findMany({ where: { topicId: { in: ids } },
+      select: { topicId: true, isActive: true, validationStatus: true } }),
+    db.editorialMail.findMany({
+      where: { key: { in: batches.map(({ editorialBatchId }) => 'question-batch-review/' + editorialBatchId) }, acceptedAt: { not: null } },
+      select: { key: true },
+    }),
+    db.topic.count({ where: { id: { in: ids }, createdAt: { gte: weekStart, lte: now },
+      questions: { none: { OR: [{ isActive: true }, { validationStatus: { in: ['pending', 'validated'] } }] } },
+      topicArticles: { some: { questionRunId: null } } } }),
+  ]);
+  if (undrafted || questions.some((q) => q.isActive || q.validationStatus === 'pending')) return true;
+  const sent = new Set(notified.map(({ key }) => key));
+  return batches.some((topic) =>
+    !sent.has('question-batch-review/' + topic.editorialBatchId) &&
+    questions.some((q) => q.topicId === topic.id && !q.isActive && q.validationStatus === 'validated'));
+}
+
 export function installEditorialStages(
   adapters: StageAdapterMap, db: PrismaClient,
   provider: (context: StageAdapterContext) => LLMProvider,
@@ -68,11 +106,8 @@ export function installEditorialStages(
   adapters.question_discovery.run = async (context) => {
     // Snapshot approvals once, including single and bulk admin actions. Replays
     // cannot assign a topic to a second batch after the conditional update.
-    const digests = await db.editorialMail.findMany({
-      where: { key: { startsWith: 'weekly/' }, acceptedAt: { not: null } }, select: { topicIds: true },
-    });
-    const reviewed = [...new Set(digests.flatMap(({ topicIds }) => topicIds))];
-    await db.topic.updateMany({
+    const reviewed = await currentApprovedTopicIds(db);
+    if (reviewed.length) await db.topic.updateMany({
       where: { id: { in: reviewed }, editorialBatchId: null, moderationStatus: 'approved' },
       data: { editorialBatchId: randomUUID() },
     });
@@ -80,7 +115,8 @@ export function installEditorialStages(
     const topics = await db.topic.findMany({
       where: {
         moderationStatus: 'approved',
-        OR: [{ id: { in: batches.map(({ id }) => id) } }, { topicArticles: { some: { article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } } } }],
+        id: { in: batches.map(({ id }) => id) },
+        createdAt: { gte: new Date(weekKey(new Date()).slice('weekly/'.length)) },
         topicArticles: { some: { questionRunId: null } },
         questions: { none: { OR: [{ isActive: true }, { validationStatus: { in: ['pending', 'validated'] } }] } },
       },
@@ -117,7 +153,6 @@ export function installEditorialStages(
   };
 
   adapters.question_validation.run = async (context) => {
-    const weekStart = new Date(weekKey(new Date()).slice('weekly/'.length));
     const openTopics = (await pendingBatches(db)).map(({ id }) => id);
     const where = {
       topic: { moderationStatus: 'approved' as const },
@@ -125,7 +160,7 @@ export function installEditorialStages(
       // Only worker-created drafts participate in this queue. An open batch
       // can retain a tracked draft across the weekly boundary.
       validationResults: { path: ['editorialApproved'], equals: false },
-      OR: [{ createdAt: { gte: weekStart } }, { topicId: { in: openTopics } }],
+      topicId: { in: openTopics },
     };
     const questions = await db.question.findMany({
       where,

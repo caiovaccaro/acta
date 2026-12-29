@@ -1,3 +1,4 @@
+import { tavilyCoverageNotice } from '../../modules/core/src/tavily/coverage';
 import { brandedEditorialMail } from './brandedEditorialMail';
 import { buildEditorialReceipt } from './editorialReceipt';
 import { topicExclusion } from '../../modules/core/src/analysis/topicDiscovery';
@@ -9,7 +10,7 @@ import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 export { weekKey };
 
 export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
-  fetchImpl: typeof fetch = fetch, receiptRunId?: string, completionVerified = false, exclusions: string[] = []) {
+  fetchImpl: typeof fetch = fetch, receiptRunId?: string, completionVerified = false, exclusions: string[] = [], followupOnly = false) {
   const config = resolveNotificationConfig(env);
   if (config.disabled) return;
   if (config.missing || !env.ACTA_PUBLIC_URL || !env.ACTA_ADMIN_URL) throw new Error('Editorial mail configuration missing');
@@ -42,7 +43,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
   // A verified release can replace the earlier progress-only email once.
   const digestKey = completionVerified ? week + '/complete' : week;
   const needsDigest = !(await db.editorialMail.findUnique({ where: { key: digestKey } }))?.acceptedAt;
-  if (needsDigest || receiptRunId) {
+  if (!followupOnly && (needsDigest || receiptRunId)) {
     const rejected = await db.topic.findMany({ where: { moderationStatus: 'rejected' }, select: { name: true } });
     const pending = await db.topic.findMany({
       where: { moderationStatus: 'pending' }, orderBy: { id: 'asc' },
@@ -66,9 +67,9 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     const tavilyStages = await db.pipelineStageRun.findMany({
       where: { pipelineRunId: { in: weeklyRuns.map(({ id }) => id) }, stage: 'tavily_trends' },
       select: { metrics: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    const quotaLimited = tavilyStages.some(({ metrics }) =>
-      ['quota', 'weekly_cap', 'rate_limited'].includes(String((metrics as { degraded?: string } | null)?.degraded)));
+    const tavilyNotice = tavilyCoverageNotice(tavilyStages.map(({ metrics }) => metrics));
     const receipts: string[] = [];
     if (exclusions.length) receipts.push(['Sources excluded after retries', ...exclusions].join('\n'));
     let articleSlots = 5;
@@ -79,7 +80,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     }
     if (receipts.length) receipts.push('See all extracted articles in Admin\n' +
       new URL('/admin/articles?sort=desc', config.adminUrl).href);
-    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...(quotaLimited ? ['Tavily coverage limited by quota or rate limits. RSS processing continued.'] : []), ...receipts].join('\n\n') : undefined;
+    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...(tavilyNotice ? [tavilyNotice] : []), ...receipts].join('\n\n') : undefined;
     if (receipt && receiptRunId && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production activity this week', receipt);
     if (needsDigest) await send(digestKey, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,
@@ -87,7 +88,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         'Review topics: ' + config.adminUrl, ...(receipt ? [receipt] : [])].join('\n\n'));
   }
 
-  const review = completionVerified ? [] : await db.question.findMany({
+  const review = completionVerified || followupOnly ? [] : await db.question.findMany({
     where: { source: 'auto_discovered', isActive: false, validationStatus: 'validated',
       validationResults: { path: ['editorialApproved'], equals: false },
       topic: { moderationStatus: 'approved' } },
@@ -105,6 +106,21 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
 
   for (const batch of new Set(batches.map(({ editorialBatchId }) => editorialBatchId))) {
     const topics = batches.filter(({ editorialBatchId }) => editorialBatchId === batch);
+    const batchQuestions = await db.question.findMany({
+      where: { topicId: { in: topics.map(({ id }) => id) }, source: 'auto_discovered' },
+      select: { id: true, questionText: true, isActive: true, validationStatus: true, topic: { select: { name: true } } },
+      orderBy: { id: 'asc' },
+    });
+    if (batchQuestions.some((question) => question.validationStatus === 'pending')) continue;
+    const waiting = batchQuestions.filter((question) => !question.isActive && question.validationStatus === 'validated');
+    if (waiting.length) {
+      if (followupOnly) await send('question-batch-review/' + batch, topics.map(({ id }) => id),
+        'Acta questions ready for editorial approval', waiting.map((question) => [
+          question.topic.name, question.questionText,
+          new URL('/admin/questions/' + question.id + '/edit', config.adminUrl).href,
+        ].join('\n')).join('\n\n'));
+      continue;
+    }
     const sections: string[] = [];
     for (const topic of topics) {
       const questions = await db.question.findMany({
@@ -137,11 +153,11 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
             return article.title + '\n' + link.origin + link.pathname + link.search;
           })].join('\n'));
       }
-      if (!lines.length) break;
+      if (!lines.length || lines.length !== questions.length) break;
       sections.push([topic.name, ...lines].join('\n\n'));
     }
     if (sections.length === topics.length) {
-      await send('results/' + batch, topics.map(({ id }) => id), 'Acta results for approved topics', sections.join('\n\n'));
+      await send('results/' + batch, topics.map(({ id }) => id), 'Acta final status for approved questions', sections.join('\n\n'));
     }
   }
 }

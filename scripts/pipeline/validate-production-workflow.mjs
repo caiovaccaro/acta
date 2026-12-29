@@ -31,14 +31,18 @@ export function validateWorkflowDocument(source) {
   if (!/timeout-minutes:\s*330/.test(source)) {
     throw new Error('workflow timeout must be 330 minutes');
   }
-  if (!/group:\s*acta-production-pipeline/.test(source)) {
-    throw new Error('workflow must use the production concurrency group');
+  if (!source.includes("group: ${{ github.event.schedule == '10,25,40,55 * * * *' && 'acta-editorial-followup' || 'acta-production-pipeline' }}")) {
+    throw new Error('workflow must isolate editorial follow-up from the production concurrency group');
   }
   if (!/cancel-in-progress:\s*false/.test(source)) {
     throw new Error('workflow must not cancel an in-progress slice');
   }
   if (!/cron:\s*"0 \*\/6 \* \* \*"/.test(source)) {
     throw new Error('workflow must schedule every six hours');
+  }
+  if (!source.includes('cron: "10,25,40,55 * * * *"') ||
+      !source.includes("ACTA_EDITORIAL_FOLLOWUP: ${{ github.event.schedule == '10,25,40,55 * * * *' && '1' || '0' }}")) {
+    throw new Error('workflow must schedule editorial follow-up every 15 minutes');
   }
   if (/self-hosted/.test(source) || !/runs-on:\s*ubuntu-latest/.test(source)) {
     throw new Error('workflow must use the standard public runner');

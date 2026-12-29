@@ -3,6 +3,7 @@ name: Production pipeline
 on:
   schedule:
     - cron: "0 */6 * * *"
+    - cron: "10,25,40,55 * * * *"
   workflow_dispatch:
     inputs:
       max_new_articles:
@@ -29,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: acta-production-pipeline
+  group: ${{ github.event.schedule == '10,25,40,55 * * * *' && 'acta-editorial-followup' || 'acta-production-pipeline' }}
   cancel-in-progress: false
 
 jobs:
@@ -76,12 +77,16 @@ jobs:
         run: npm run db:migrate:deploy
 
       - name: Run bounded pipeline slice
+        env:
+          ACTA_EDITORIAL_FOLLOWUP: ${{ github.event.schedule == '10,25,40,55 * * * *' && '1' || '0' }}
         run: |
           MAX_NEW="${{ github.event.inputs.max_new_articles || '20' }}"
           MAX_ANALYSIS="${{ github.event.inputs.max_analysis_articles || '20' }}"
           TRIGGER="${{ github.event.inputs.trigger || 'scheduled' }}"
+          RUNTIME=285
+          if [[ "$ACTA_EDITORIAL_FOLLOWUP" == 1 ]]; then RUNTIME=12; fi
           npm run pipeline:run-slice -- \
-            --max-runtime-minutes=285 \
+            --max-runtime-minutes="$RUNTIME" \
             --max-new-articles="$MAX_NEW" \
             --max-analysis-articles="$MAX_ANALYSIS" \
             --trigger="$TRIGGER"
