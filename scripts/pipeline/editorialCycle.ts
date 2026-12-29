@@ -122,6 +122,9 @@ export function installEditorialStages(
     const where = {
       topic: { moderationStatus: 'approved' as const },
       source: 'auto_discovered' as const, validationStatus: 'pending' as const, isActive: false,
+      // Only worker-created drafts participate in this queue. An open batch
+      // can retain a tracked draft across the weekly boundary.
+      validationResults: { path: ['editorialApproved'], equals: false },
       OR: [{ createdAt: { gte: weekStart } }, { topicId: { in: openTopics } }],
     };
     const questions = await db.question.findMany({
@@ -137,7 +140,7 @@ export function installEditorialStages(
         && result.checks.length === checks.length
         && checks.every((name) => result.checks.some((c) => c.name.trim().toLowerCase() === name && c.passed === true));
       const saved = await db.question.updateMany({
-        where: { id: question.id, validationStatus: 'pending', topic: { moderationStatus: 'approved' } },
+        where: { id: question.id, ...where },
         data: {
           validationStatus: valid ? 'validated' : 'needs_reformulation', isActive: false,
           validationResults: { editorialApproved: false, checks: result.checks.map(({ name, passed }) => ({ name, passed })),

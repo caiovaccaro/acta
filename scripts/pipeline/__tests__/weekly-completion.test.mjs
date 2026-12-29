@@ -37,6 +37,10 @@ test('weekly email waits for feed failures, unsettled crawls and analysis even w
   stages[0].metrics.feedsFailed = 0;
   status = null;
   assert.deepEqual((await assessWeeklyCompletion(db, 'run')).blockers, []);
+  const validation = stages.find(({ stage }) => stage === 'question_validation');
+  validation.metrics.backlogRemaining = true;
+  assert.deepEqual((await assessWeeklyCompletion(db, 'run')).blockers, ['question_validation_incomplete']);
+  validation.metrics.backlogRemaining = false;
   stages.find(({ stage }) => stage === 'verdict_recalculation').status = 'failed';
   assert.deepEqual((await assessWeeklyCompletion(db, 'run')).blockers, ['verdicts_incomplete']);
 });
