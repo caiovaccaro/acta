@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { PrismaClient } from '@prisma/client';
 import { searchTavilyBasic } from '../../../core/src/tavily/client';
-import { persistTrendSignals, recordTavilySearchLog } from '../repositories/trendSignalRepository';
+import { persistTrendSignals, recordTavilySearchLog, reserveTavilySearch } from '../repositories/trendSignalRepository';
 
 const describeDatabase = process.env.RUN_TAVILY_DB_TESTS === '1'
   ? describe
@@ -73,4 +73,18 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
     }
     expect(await db.trendSignal.count()).toBe(1);
   });
+  it('reserves the last weekly credit only once across competing runs', async () => {
+    const now = new Date('2026-12-28T12:00:00Z');
+    const runs = await Promise.all(Array.from({ length: 4 }, () =>
+      db.pipelineRun.create({ data: { trigger: 'manual' } })));
+    await db.tavilySearchLog.createMany({ data: Array.from({ length: 249 }, () => ({
+      day: '2026-12-28', month: '2026-12', queryGroup: 'fixture', query: 'fixture', status: 'success',
+    })) });
+    const reservations = await Promise.all(runs.map(({ id }) => reserveTavilySearch({
+      now, queryGroup: 'fixture', query: 'fixture', pipelineRunId: id,
+    }, db)));
+    expect(reservations.filter(Boolean)).toHaveLength(1);
+    expect(await db.tavilySearchLog.count()).toBe(250);
+  });
+
 });
