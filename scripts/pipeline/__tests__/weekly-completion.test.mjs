@@ -9,6 +9,7 @@ test('weekly email waits for feed failures, unsettled crawls and analysis even w
     ['tavily_trends', { searches: 1, degraded: 'quota' }],
     ['stance_classification', { backlogRemaining: true }],
     ['article_extraction', { failed: 0, claimsInProgress: 0, backlogRemaining: false }],
+    ['question_validation', { backlogRemaining: false }],
     ['verdict_recalculation', { recalculated: 1 }],
     ['content_generation', { deferred: 1, retryLimitReached: 0 }],
   ].map(([stage, metrics]) => ({ stage, metrics, pipelineRunId: 'run', status: 'completed' }));

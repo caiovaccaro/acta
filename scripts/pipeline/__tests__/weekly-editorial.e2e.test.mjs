@@ -226,6 +226,14 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(mail.size, 4);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
   assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 4);
+  const legacyDraft = await prisma.question.create({ data: {
+    topicId: existing.id, questionText: 'Historical draft', source: 'auto_discovered',
+    validationStatus: 'pending', isActive: false, createdAt: new Date('2025-01-01T00:00Z'),
+  } });
+  const scoped = await run();
+  assert.equal(scoped.question_validation.processed, 0);
+  assert.equal(scoped.question_validation.backlogRemaining, false);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: legacyDraft.id } })).validationStatus, 'pending');
   const now = new Date();
   const exclusions = ['Fixture News · World RSS unavailable', 'Fixture News · 2 article crawls failed after retries.'];
   const sendCompletion = () => deliverEditorialMail(prisma, env, now, transport, undefined, true, exclusions);

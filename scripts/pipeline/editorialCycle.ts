@@ -1,3 +1,4 @@
+import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { discoverTopics, discoverQuestionsForTopic } from '../../modules/core/src/analysis';
@@ -116,11 +117,15 @@ export function installEditorialStages(
   };
 
   adapters.question_validation.run = async (context) => {
+    const weekStart = new Date(weekKey(new Date()).slice('weekly/'.length));
+    const openTopics = (await pendingBatches(db)).map(({ id }) => id);
+    const where = {
+      topic: { moderationStatus: 'approved' as const },
+      source: 'auto_discovered' as const, validationStatus: 'pending' as const, isActive: false,
+      OR: [{ createdAt: { gte: weekStart } }, { topicId: { in: openTopics } }],
+    };
     const questions = await db.question.findMany({
-      where: {
-        topic: { moderationStatus: 'approved' },
-        source: 'auto_discovered', validationStatus: 'pending', isActive: false,
-      },
+      where,
       include: { topic: true }, orderBy: { createdAt: 'asc' }, take: Math.min(10, context.limits.maxAnalysisArticles),
     });
     const validatedQuestionIds: string[] = [];
@@ -143,6 +148,7 @@ export function installEditorialStages(
       await context.heartbeat();
     }
     return { kind: 'completed', cursor: { validatedQuestionIds },
-      metrics: { processed: questions.length, validated: validatedQuestionIds.length } };
+      metrics: { processed: questions.length, validated: validatedQuestionIds.length,
+        backlogRemaining: (await db.question.count({ where })) > 0 } };
   };
 }
