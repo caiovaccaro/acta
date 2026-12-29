@@ -15,8 +15,6 @@ export async function weeklyCompletionBlockers(db: PrismaClient, runId: string, 
   const blockers: string[] = [];
   const rss = metrics('rss_refresh');
   if (rss?.feedsFailed !== 0 || !Number(rss.feedsProcessed)) blockers.push('rss_incomplete');
-  const tavily = metrics('tavily_trends');
-  if (!Number(tavily?.searches) || tavily?.degraded || tavily?.skipped) blockers.push('tavily_incomplete');
   const ids = new Set<string>();
   for (const stage of stages) {
     if (stage.stage !== 'rss_refresh' && stage.stage !== 'tavily_priority') continue;

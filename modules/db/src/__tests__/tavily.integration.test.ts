@@ -38,8 +38,7 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
 
     const success = await searchTavilyBasic({
       query: 'technology and AI news last 24 hours',
-      usedToday: 0,
-      usedThisMonth: 0,
+      usedThisWeek: 0,
     }, { apiKey: 'tvly-test', fetchImpl: successFetch });
     expect(success.ok).toBe(true);
     const stored = await persistTrendSignals({
@@ -64,10 +63,9 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
     })) as unknown as typeof fetch;
     const quota = await searchTavilyBasic({
       query: 'q',
-      usedToday: 0,
-      usedThisMonth: 0,
+      usedThisWeek: 0,
     }, { apiKey: 'tvly-test', fetchImpl: quotaFetch });
-    expect(quota).toMatchObject({ ok: false, reason: 'quota', signals: [] });
+    expect(quota).toMatchObject({ ok: false, reason: 'rate_limited', signals: [] });
     expect(await db.trendSignal.count()).toBe(1);
   });
 });

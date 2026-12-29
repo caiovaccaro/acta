@@ -1,3 +1,4 @@
+import { weekKey } from '../../../core/src/operations/editorialWeek';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { searchLogDay, searchLogMonth, type TavilySearchResult } from '../../../core/src/tavily/client';
 import type { NormalizedTrendSignal } from '../../../core/src/tavily/normalize';
@@ -7,14 +8,12 @@ import { prisma } from '../index';
 export async function countTavilySearches(
   now: Date,
   db: PrismaClient = prisma,
-): Promise<{ usedToday: number; usedThisMonth: number }> {
-  const day = searchLogDay(now);
-  const month = searchLogMonth(now);
-  const [usedToday, usedThisMonth] = await Promise.all([
-    db.tavilySearchLog.count({ where: { day } }),
-    db.tavilySearchLog.count({ where: { month } }),
-  ]);
-  return { usedToday, usedThisMonth };
+): Promise<{ usedThisWeek: number }> {
+  const firstDay = weekKey(now).slice('weekly/'.length);
+  const usedThisWeek = await db.tavilySearchLog.count({
+    where: { day: { gte: firstDay, lte: searchLogDay(now) }, status: { notIn: ['weekly_cap', 'missing_key'] } },
+  });
+  return { usedThisWeek };
 }
 
 export async function recordTavilySearchLog(

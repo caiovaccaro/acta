@@ -11,6 +11,8 @@ export type TavilyDegradeReason =
   | 'malformed'
   | 'empty'
   | 'quota'
+  | 'weekly_cap'
+  | 'rate_limited'
   | 'network'
   | 'missing_key';
 
@@ -38,14 +40,12 @@ const DEFAULT_ENDPOINT = 'https://api.tavily.com/search';
 export async function searchTavilyBasic(
   input: {
     query: string;
-    usedToday: number;
-    usedThisMonth: number;
+    usedThisWeek: number;
   },
   config: TavilyClientConfig,
 ): Promise<TavilySearchResult> {
   const budget = remainingSearchBudget({
-    usedToday: input.usedToday,
-    usedThisMonth: input.usedThisMonth,
+    usedThisWeek: input.usedThisWeek,
   });
   if (budget.remaining <= 0) {
     return {
@@ -53,7 +53,7 @@ export async function searchTavilyBasic(
       query: input.query,
       signals: [],
       degraded: true,
-      reason: 'quota',
+      reason: 'weekly_cap',
     };
   }
   if (!config.apiKey) {
@@ -83,7 +83,8 @@ export async function searchTavilyBasic(
         topic: 'news',
       }),
     });
-    if (response.status === 402 || response.status === 429) {
+    if (response.status === 429) return degrade(input.query, 'rate_limited');
+    if (response.status === 402 || response.status === 432) {
       return degrade(input.query, 'quota');
     }
     if (!response.ok) {

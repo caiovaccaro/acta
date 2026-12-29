@@ -30,8 +30,7 @@ export function createTavilyTrendsAdapter(options: {
         const used = await countTavilySearches(now, options.db);
         const result = await searchTavilyBasic({
           query: group.query,
-          usedToday: used.usedToday,
-          usedThisMonth: used.usedThisMonth,
+          usedThisWeek: used.usedThisWeek,
         }, options.client ?? { apiKey: process.env.TAVILY_API_KEY });
         searches += 1;
         await recordTavilySearchLog({
@@ -49,7 +48,7 @@ export function createTavilyTrendsAdapter(options: {
           }, options.db);
         } else {
           degraded = tavilyLogStatus(result);
-          if (result.reason === 'quota') {
+          if (result.reason === 'quota' || result.reason === 'weekly_cap' || result.reason === 'rate_limited') {
             break;
           }
         }

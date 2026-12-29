@@ -63,6 +63,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       });
       return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
     });
+    const tavilyStages = await db.pipelineStageRun.findMany({
+      where: { pipelineRunId: { in: weeklyRuns.map(({ id }) => id) }, stage: 'tavily_trends' },
+      select: { metrics: true },
+    });
+    const quotaLimited = tavilyStages.some(({ metrics }) =>
+      ['quota', 'weekly_cap', 'rate_limited'].includes(String((metrics as { degraded?: string } | null)?.degraded)));
     const receipts: string[] = [];
     let articleSlots = 5;
     for (const run of weeklyRuns) {
@@ -72,7 +78,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     }
     if (receipts.length) receipts.push('See all extracted articles in Admin\n' +
       new URL('/admin/articles?sort=desc', config.adminUrl).href);
-    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...receipts].join('\n\n') : undefined;
+    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...(quotaLimited ? ['Tavily coverage limited by quota or rate limits. RSS processing continued.'] : []), ...receipts].join('\n\n') : undefined;
     if (receipt && receiptRunId && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production activity this week', receipt);
     if (needsDigest) await send(digestKey, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,

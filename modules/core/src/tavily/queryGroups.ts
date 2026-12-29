@@ -1,5 +1,4 @@
-export const TAVILY_DAILY_SEARCH_CAP = 5;
-export const TAVILY_MONTHLY_SEARCH_CAP = 155;
+export const TAVILY_WEEKLY_SEARCH_CAP = 250;
 export const TAVILY_MAX_RESULTS_PER_SEARCH = 8;
 
 export const TAVILY_QUERY_GROUPS = [
@@ -35,15 +34,6 @@ export function utcMonthKey(now: Date): string {
   return now.toISOString().slice(0, 7);
 }
 
-export function remainingSearchBudget(input: {
-  usedToday: number;
-  usedThisMonth: number;
-}): { remainingToday: number; remainingThisMonth: number; remaining: number } {
-  const remainingToday = Math.max(0, TAVILY_DAILY_SEARCH_CAP - input.usedToday);
-  const remainingThisMonth = Math.max(0, TAVILY_MONTHLY_SEARCH_CAP - input.usedThisMonth);
-  return {
-    remainingToday,
-    remainingThisMonth,
-    remaining: Math.min(remainingToday, remainingThisMonth),
-  };
+export function remainingSearchBudget(input: { usedThisWeek: number }): { remaining: number } {
+  return { remaining: Math.max(0, TAVILY_WEEKLY_SEARCH_CAP - input.usedThisWeek) };
 }
