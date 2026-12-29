@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { PrismaClient } from '@prisma/client';
 import { searchTavilyBasic } from '../../../core/src/tavily/client';
-import { persistTrendSignals, recordTavilySearchLog } from '../repositories/trendSignalRepository';
+import { persistTrendSignals, recordTavilySearchLog, reserveTavilySearch } from '../repositories/trendSignalRepository';
 
 const describeDatabase = process.env.RUN_TAVILY_DB_TESTS === '1'
   ? describe
@@ -38,8 +38,7 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
 
     const success = await searchTavilyBasic({
       query: 'technology and AI news last 24 hours',
-      usedToday: 0,
-      usedThisMonth: 0,
+      usedThisWeek: 0,
     }, { apiKey: 'tvly-test', fetchImpl: successFetch });
     expect(success.ok).toBe(true);
     const stored = await persistTrendSignals({
@@ -64,10 +63,28 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
     })) as unknown as typeof fetch;
     const quota = await searchTavilyBasic({
       query: 'q',
-      usedToday: 0,
-      usedThisMonth: 0,
+      usedThisWeek: 0,
     }, { apiKey: 'tvly-test', fetchImpl: quotaFetch });
     expect(quota).toMatchObject({ ok: false, reason: 'quota', signals: [] });
+    for (const [status, reason] of [[429, 'rate_limited'], [432, 'quota']] as const) {
+      const fetchImpl = jest.fn(async () => ({ ok: false, status })) as unknown as typeof fetch;
+      const response = await searchTavilyBasic({ query: 'q', usedThisWeek: 0 }, { apiKey: 'tvly-test', fetchImpl });
+      expect(response).toMatchObject({ ok: false, reason });
+    }
     expect(await db.trendSignal.count()).toBe(1);
   });
+  it('reserves the last weekly credit only once across competing runs', async () => {
+    const now = new Date('2026-12-28T12:00:00Z');
+    const runs = await Promise.all(Array.from({ length: 4 }, () =>
+      db.pipelineRun.create({ data: { trigger: 'manual' } })));
+    await db.tavilySearchLog.createMany({ data: Array.from({ length: 249 }, () => ({
+      day: '2026-12-28', month: '2026-12', queryGroup: 'fixture', query: 'fixture', status: 'success',
+    })) });
+    const reservations = await Promise.all(runs.map(({ id }) => reserveTavilySearch({
+      now, queryGroup: 'fixture', query: 'fixture', pipelineRunId: id,
+    }, db)));
+    expect(reservations.filter(Boolean)).toHaveLength(1);
+    expect(await db.tavilySearchLog.count()).toBe(250);
+  });
+
 });

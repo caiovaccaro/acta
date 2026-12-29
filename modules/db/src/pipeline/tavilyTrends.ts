@@ -6,9 +6,8 @@ import {
 } from '../../../core/src/tavily/client';
 import { TAVILY_QUERY_GROUPS } from '../../../core/src/tavily/queryGroups';
 import {
-  countTavilySearches,
   persistTrendSignals,
-  recordTavilySearchLog,
+  reserveTavilySearch,
 } from '../repositories/trendSignalRepository';
 import type { StageAdapter, StageOutcome } from './sliceAdapters';
 
@@ -27,21 +26,20 @@ export function createTavilyTrendsAdapter(options: {
       let degraded: string | null = null;
       for (let index = 0; index < groups.length; index += 1) {
         const group = groups[index];
-        const used = await countTavilySearches(now, options.db);
-        const result = await searchTavilyBasic({
-          query: group.query,
-          usedToday: used.usedToday,
-          usedThisMonth: used.usedThisMonth,
-        }, options.client ?? { apiKey: process.env.TAVILY_API_KEY });
-        searches += 1;
-        await recordTavilySearchLog({
-          now,
-          queryGroup: group.id,
-          query: group.query,
-          status: tavilyLogStatus(result),
-          resultCount: result.signals.length,
-          pipelineRunId: context.runId,
+        const config = options.client ?? { apiKey: process.env.TAVILY_API_KEY };
+        if (!config.apiKey) { degraded = 'missing_key'; break; }
+        const reservation = await reserveTavilySearch({
+          now, queryGroup: group.id, query: group.query, pipelineRunId: context.runId,
         }, options.db);
+        if (!reservation) { degraded = 'weekly_cap'; break; }
+        const result = await searchTavilyBasic({
+          query: group.query, usedThisWeek: reservation.usedThisWeek,
+        }, config);
+        searches += 1;
+        await options.db.tavilySearchLog.update({
+          where: { id: reservation.id },
+          data: { status: tavilyLogStatus(result), resultCount: result.signals.length },
+        });
         if (result.ok) {
           stored += await persistTrendSignals({
             pipelineRunId: context.runId,
@@ -49,7 +47,7 @@ export function createTavilyTrendsAdapter(options: {
           }, options.db);
         } else {
           degraded = tavilyLogStatus(result);
-          if (result.reason === 'quota') {
+          if (result.reason === 'quota' || result.reason === 'weekly_cap' || result.reason === 'rate_limited') {
             break;
           }
         }

@@ -1,3 +1,4 @@
+import { weekKey } from '../../../core/src/operations/editorialWeek';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { searchLogDay, searchLogMonth, type TavilySearchResult } from '../../../core/src/tavily/client';
 import type { NormalizedTrendSignal } from '../../../core/src/tavily/normalize';
@@ -7,14 +8,41 @@ import { prisma } from '../index';
 export async function countTavilySearches(
   now: Date,
   db: PrismaClient = prisma,
-): Promise<{ usedToday: number; usedThisMonth: number }> {
-  const day = searchLogDay(now);
-  const month = searchLogMonth(now);
-  const [usedToday, usedThisMonth] = await Promise.all([
-    db.tavilySearchLog.count({ where: { day } }),
-    db.tavilySearchLog.count({ where: { month } }),
-  ]);
-  return { usedToday, usedThisMonth };
+): Promise<{ usedThisWeek: number }> {
+  const firstDay = weekKey(now).slice('weekly/'.length);
+  const usedThisWeek = await db.tavilySearchLog.count({
+    where: { day: { gte: firstDay, lte: searchLogDay(now) }, status: { notIn: ['weekly_cap', 'missing_key'] } },
+  });
+  return { usedThisWeek };
+}
+
+export async function reserveTavilySearch(
+  input: { now: Date; queryGroup: string; query: string; pipelineRunId: string },
+  db: PrismaClient,
+): Promise<{ id: string; usedThisWeek: number } | null> {
+  const day = searchLogDay(input.now);
+  const weekStart = weekKey(input.now).slice('weekly/'.length);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return await db.$transaction(async (tx) => {
+        const usedThisWeek = await tx.tavilySearchLog.count({
+          where: { day: { gte: weekStart, lte: day }, status: { notIn: ['weekly_cap', 'missing_key'] } },
+        });
+        if (!remainingSearchBudget({ usedThisWeek }).remaining) return null;
+        const row = await tx.tavilySearchLog.create({
+          data: { day, month: searchLogMonth(input.now), queryGroup: input.queryGroup,
+            query: input.query, pipelineRunId: input.pipelineRunId, status: 'reserved' },
+          select: { id: true },
+        });
+        // The provider call uses the count immediately before this reservation.
+        return { id: row.id, usedThisWeek };
+      }, { isolationLevel: 'Serializable' });
+    } catch (error) {
+      const conflict = error && typeof error === 'object' && 'code' in error && error.code === 'P2034';
+      if (!conflict || attempt === 4) throw error;
+    }
+  }
+  return null;
 }
 
 export async function recordTavilySearchLog(

@@ -1,3 +1,4 @@
+import { brandedEditorialMail } from './brandedEditorialMail';
 import { buildEditorialReceipt } from './editorialReceipt';
 import { topicExclusion } from '../../modules/core/src/analysis/topicDiscovery';
 import type { PrismaClient } from '@prisma/client';
@@ -8,7 +9,7 @@ import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 export { weekKey };
 
 export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
-  fetchImpl: typeof fetch = fetch, receiptRunId?: string) {
+  fetchImpl: typeof fetch = fetch, receiptRunId?: string, completionVerified = false) {
   const config = resolveNotificationConfig(env);
   if (config.disabled) return;
   if (config.missing || !env.ACTA_PUBLIC_URL || !env.ACTA_ADMIN_URL) throw new Error('Editorial mail configuration missing');
@@ -31,14 +32,16 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     if (!lock.count) return;
     const result = await sendResendEmail({
       kind: key.startsWith('weekly/') ? 'moderation_digest' : 'success', subject: row.subject, text: row.body,
-    }, { ...config, fetchImpl, idempotencyKey: key });
+    }, { ...config, fetchImpl, idempotencyKey: key, html: brandedEditorialMail(row.subject, row.body) });
     if (!result.ok || !result.providerMessageId) throw new Error('Editorial mail not confirmed');
     await db.editorialMail.update({ where: { key }, data: { acceptedAt: now, providerMessageId: result.providerMessageId } });
   };
 
   const batches = await pendingBatches(db);
   const week = weekKey(now);
-  const needsDigest = !(await db.editorialMail.findUnique({ where: { key: week } }))?.acceptedAt;
+  // A verified release can replace the earlier progress-only email once.
+  const digestKey = completionVerified ? week + '/complete' : week;
+  const needsDigest = !(await db.editorialMail.findUnique({ where: { key: digestKey } }))?.acceptedAt;
   if (needsDigest || receiptRunId) {
     const rejected = await db.topic.findMany({ where: { moderationStatus: 'rejected' }, select: { name: true } });
     const pending = await db.topic.findMany({
@@ -60,19 +63,30 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       });
       return [topic.name, `${articles.length} articles from ${outlets.size} outlets`, ...links].join('\n');
     });
+    const tavilyStages = await db.pipelineStageRun.findMany({
+      where: { pipelineRunId: { in: weeklyRuns.map(({ id }) => id) }, stage: 'tavily_trends' },
+      select: { metrics: true },
+    });
+    const quotaLimited = tavilyStages.some(({ metrics }) =>
+      ['quota', 'weekly_cap', 'rate_limited'].includes(String((metrics as { degraded?: string } | null)?.degraded)));
     const receipts: string[] = [];
+    let articleSlots = 5;
     for (const run of weeklyRuns) {
-      receipts.push(await buildEditorialReceipt(db, run.id, config.publicUrl, config.adminUrl, topics));
+      const body = await buildEditorialReceipt(db, run.id, config.publicUrl, config.adminUrl, topics, articleSlots);
+      receipts.push(body);
+      articleSlots -= Number(body.match(/^Extracted articles \((\d+)\)$/m)?.[1] ?? 0);
     }
-    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...receipts].join('\n\n') : undefined;
+    if (receipts.length) receipts.push('See all extracted articles in Admin\n' +
+      new URL('/admin/articles?sort=desc', config.adminUrl).href);
+    const receipt = receipts.length ? ['Acta production activity for the week of ' + weekStart.toISOString().slice(0, 10), ...(quotaLimited ? ['Tavily coverage limited by quota or rate limits. RSS processing continued.'] : []), ...receipts].join('\n\n') : undefined;
     if (receipt && receiptRunId && !needsDigest) await send('run-receipt/' + receiptRunId, [], 'Acta production activity this week', receipt);
-    if (needsDigest) await send(week, topics.map(({ id }) => id), 'Acta weekly moderation',
+    if (needsDigest) await send(digestKey, topics.map(({ id }) => id), 'Acta weekly moderation',
       [`${topics.length} topics awaiting review`, ...lines,
         ...batches.map(({ name }) => 'Approved, awaiting verified results: ' + name),
         'Review topics: ' + config.adminUrl, ...(receipt ? [receipt] : [])].join('\n\n'));
   }
 
-  const review = await db.question.findMany({
+  const review = completionVerified ? [] : await db.question.findMany({
     where: { source: 'auto_discovered', isActive: false, validationStatus: 'validated',
       validationResults: { path: ['editorialApproved'], equals: false },
       topic: { moderationStatus: 'approved' } },

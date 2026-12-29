@@ -31,8 +31,7 @@ describe('Tavily result normalization', () => {
         score: 0.55,
       },
     ]);
-    expect(remainingSearchBudget({ usedToday: 5, usedThisMonth: 10 }).remaining).toBe(0);
-    expect(remainingSearchBudget({ usedToday: 1, usedThisMonth: 155 }).remaining).toBe(0);
-    expect(remainingSearchBudget({ usedToday: 1, usedThisMonth: 10 }).remaining).toBe(4);
+    expect(remainingSearchBudget({ usedThisWeek: 250 }).remaining).toBe(0);
+    expect(remainingSearchBudget({ usedThisWeek: 1 }).remaining).toBe(249);
   });
 });

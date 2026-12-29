@@ -3,28 +3,84 @@
 import { prisma } from '../../modules/db/src/index';
 import { runPipelineSlice } from '../../modules/db/src/pipeline/runSlice';
 import { createProductionStageAdapters } from './productionAdapters';
-
 import { deliverEditorialMail } from './editorialMail';
+import { weeklyCompletionBlockers } from './weeklyCompletion';
 
 const weekly = process.env.ACTA_WEEKLY_EDITORIAL === '1';
-const result = await runPipelineSlice({
-  env: weekly ? { ...process.env, PIPELINE_EMAIL_DISABLED: '1' } : process.env,
-  argv: process.argv.slice(2),
-  adapters: createProductionStageAdapters({
-    db: prisma,
-    env: process.env,
-  }),
-});
+const args = process.argv.slice(2);
+const runtimeArg = args.find((arg) => arg.startsWith('--max-runtime-minutes='));
+const maxMinutes = Number(runtimeArg?.split('=')[1]);
+const now = new Date();
+const midnight = new Date(now);
+midnight.setUTCHours(24, 0, 0, 0);
+const deadline = Math.min(now.getTime() + maxMinutes * 60_000, midnight.getTime());
+const adapters = createProductionStageAdapters({ db: prisma, env: process.env });
+const search = adapters.tavily_trends.run;
+let searchedThisInvocation = false;
+if (weekly) adapters.tavily_trends.run = async (context) => {
+  // Follow-up slices drain the same intake. Keep prior signals available
+  // without repeating a paid search batch or hammering a provider limit.
+  if (searchedThisInvocation) return { kind: 'completed', metrics: { reused: true } };
+  const result = await search(context);
+  searchedThisInvocation = true;
+  return result;
+};
 
-process.stdout.write(`${JSON.stringify(result.summary)}\n`);
-process.exitCode = result.exitCode;
+let consecutiveStalls = 0;
+try {
+  for (let slice = 0; ; slice++) {
+    if (weekly && slice >= 200) {
+      console.warn('Weekly editorial email held at slice limit');
+      process.exitCode = 1;
+      break;
+    }
+    const remaining = Math.floor((deadline - Date.now()) / 60_000);
+    if (weekly && Number.isFinite(deadline) && remaining < 1) {
+      console.warn('Weekly editorial email held at runtime cutoff');
+      break;
+    }
+    const result = await runPipelineSlice({
+      env: weekly ? { ...process.env, PIPELINE_EMAIL_DISABLED: '1' } : process.env,
+      argv: weekly && runtimeArg && Number.isFinite(deadline)
+        ? args.map((arg) => arg === runtimeArg ? '--max-runtime-minutes=' + remaining : arg)
+        : args,
+      adapters,
+    });
+    process.stdout.write(JSON.stringify(result.summary) + '\n');
+    process.exitCode = result.exitCode;
+    if (!weekly) break;
+    if (result.summary.status === 'failed_recoverable') {
+      if (++consecutiveStalls >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 5000 * 2 ** consecutiveStalls));
+      continue;
+    }
+    if (result.summary.status !== 'completed') break;
 
-if (weekly && result.summary.status === 'completed') {
-  try {
-    const receiptRunId = result.summary.trigger === 'manual' ? result.summary.runId ?? undefined : undefined;
-    await deliverEditorialMail(prisma, process.env, new Date(), fetch, receiptRunId);
-  } catch {
-    console.error('Editorial notification failed. Check the durable delivery record.');
-    process.exitCode = 1;
+    const runId = result.summary.runId;
+    if (!runId) throw new Error('Missing completed pipeline run ID');
+    const blockers = await weeklyCompletionBlockers(prisma, runId);
+    if (!result.summary.budget.paused && !result.summary.backlogRemaining && !blockers.length) {
+      await deliverEditorialMail(prisma, process.env, new Date(), fetch, undefined, true);
+      break;
+    }
+    console.warn('Weekly editorial email held', { blockers, budgetPaused: result.summary.budget.paused,
+      backlogRemaining: result.summary.backlogRemaining });
+    if (result.summary.budget.paused) break;
+
+    const progress = result.summary.stages.some(({ stage, metrics }) =>
+      ['article_extraction', 'stance_classification', 'content_generation'].includes(stage)
+      && Number((metrics as { processed?: number } | null)?.processed) > 0);
+    consecutiveStalls = progress ? 0 : consecutiveStalls + 1;
+    if (consecutiveStalls >= 3) {
+      console.warn('Weekly pipeline made no progress after three slices');
+      process.exitCode = 1;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5000 * 2 ** consecutiveStalls));
   }
+} catch {
+  console.error('Editorial pipeline or notification failed. Check the durable run and delivery records.');
+  process.exitCode = 1;
+} finally {
+  await prisma.$disconnect();
 }
