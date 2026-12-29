@@ -4,7 +4,7 @@ import { prisma } from '../../modules/db/src/index';
 import { runPipelineSlice } from '../../modules/db/src/pipeline/runSlice';
 import { createProductionStageAdapters } from './productionAdapters';
 import { deliverEditorialMail } from './editorialMail';
-import { weeklyCompletionBlockers } from './weeklyCompletion';
+import { assessWeeklyCompletion } from './weeklyCompletion';
 
 const weekly = process.env.ACTA_WEEKLY_EDITORIAL === '1';
 const args = process.argv.slice(2);
@@ -58,19 +58,21 @@ try {
 
     const runId = result.summary.runId;
     if (!runId) throw new Error('Missing completed pipeline run ID');
-    const blockers = await weeklyCompletionBlockers(prisma, runId);
+    const progress = result.summary.stages.some(({ stage, metrics }) =>
+      ['article_extraction', 'question_discovery', 'question_validation', 'stance_classification', 'content_generation'].includes(stage)
+      && Number((metrics as { processed?: number } | null)?.processed) > 0);
+    consecutiveStalls = progress ? 0 : consecutiveStalls + 1;
+
+    const completedAt = new Date();
+    const { blockers, exclusions } = await assessWeeklyCompletion(prisma, runId, completedAt, consecutiveStalls >= 3);
     if (!result.summary.budget.paused && !result.summary.backlogRemaining && !blockers.length) {
-      await deliverEditorialMail(prisma, process.env, new Date(), fetch, undefined, true);
+      await deliverEditorialMail(prisma, process.env, completedAt, fetch, undefined, true, exclusions);
       break;
     }
     console.warn('Weekly editorial email held', { blockers, budgetPaused: result.summary.budget.paused,
       backlogRemaining: result.summary.backlogRemaining });
     if (result.summary.budget.paused) break;
 
-    const progress = result.summary.stages.some(({ stage, metrics }) =>
-      ['article_extraction', 'stance_classification', 'content_generation'].includes(stage)
-      && Number((metrics as { processed?: number } | null)?.processed) > 0);
-    consecutiveStalls = progress ? 0 : consecutiveStalls + 1;
     if (consecutiveStalls >= 3) {
       console.warn('Weekly pipeline made no progress after three slices');
       process.exitCode = 1;
