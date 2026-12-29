@@ -19,3 +19,7 @@ The weekly runner spends at most 250 locally counted basic Tavily searches per U
 The weekly moderation message asks for approval of validated inactive drafts. It cannot depend on those approvals. A separate approved-batch results message verifies public verdicts before delivery. Tavily reserves a credit in a serializable transaction before the remote call, so concurrent runners cannot overspend the weekly cap.
 
 Once three consecutive slices make no progress, report unavailable RSS feeds and terminal crawl failures as exclusions. A report with exclusions still requires successful RSS coverage for at least one feed and zero eligible or pending crawl, analysis, verdict, or content work.
+
+Weekly validation scope uses a UTC week and open approved batches. An older unrelated draft stays pending for a separate editorial decision. Weekly operation does not archive it, buy validation for it, or count it as weekly backlog. The same scope controls selection, the conditional save, and the pending count.
+
+The existing PostgreSQL activation and marker constraints apply to tracked drafts. The admin route records approval and activation in one serializable transaction using the draft version. Automated validation keeps a draft inactive and cannot overwrite one that has already been approved or activated. The database test rejects activation without approval, blocks malformed markers, and checks that only one of eight competing writes can activate a draft. The completion gate holds the weekly email until in-scope automated validation finishes.

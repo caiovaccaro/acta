@@ -130,7 +130,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
-  await send('2026-12-22T11:00Z');
+  await Promise.all([send('2026-12-22T11:00Z'), send('2026-12-22T11:00Z')]);
+  assert.equal(await prisma.editorialMail.count({ where: { key: 'question-review/' + draft.id, acceptedAt: { not: null } } }), 1);
   assert.equal(mail.size, 2);
   await assert.rejects(prisma.question.update({ where: { id: draft.id }, data: { isActive: true } }),
     /questions_editorial_activation_check/);
@@ -226,6 +227,15 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(mail.size, 4);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
   assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 4);
+  const legacyDraft = await prisma.question.create({ data: {
+    topicId: existing.id, questionText: 'Historical draft', source: 'auto_discovered',
+    validationStatus: 'pending', isActive: false, validationResults: { editorialApproved: false },
+    createdAt: new Date('2025-01-01T00:00Z'),
+  } });
+  const scoped = await run();
+  assert.equal(scoped.question_validation.processed, 0);
+  assert.equal(scoped.question_validation.backlogRemaining, false);
+  assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: legacyDraft.id } })).validationStatus, 'pending');
   const now = new Date();
   const exclusions = ['Fixture News · World RSS unavailable', 'Fixture News · 2 article crawls failed after retries.'];
   const sendCompletion = () => deliverEditorialMail(prisma, env, now, transport, undefined, true, exclusions);

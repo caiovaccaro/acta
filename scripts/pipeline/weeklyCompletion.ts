@@ -54,6 +54,7 @@ export async function assessWeeklyCompletion(db: PrismaClient, runId: string, no
     for (const [outlet, count] of failed) exclusions.push(`${outlet} · ${count} article crawls failed after retries.`);
   }
 
+  if (metrics('question_validation')?.backlogRemaining !== false) blockers.push('question_validation_incomplete');
   const analysis = metrics('stance_classification');
   if (!analysis || analysis.skipped === true || analysis.backlogRemaining !== false) blockers.push('analysis_incomplete');
   if (!metrics('verdict_recalculation')) blockers.push('verdicts_incomplete');
