@@ -64,7 +64,7 @@ try {
     consecutiveStalls = progress ? 0 : consecutiveStalls + 1;
 
     const completedAt = new Date();
-    const { blockers, exclusions } = await assessWeeklyCompletion(prisma, runId, completedAt, consecutiveStalls >= 3);
+    const { blockers, exclusions } = await assessWeeklyCompletion(prisma, runId, completedAt, consecutiveStalls);
     if (!result.summary.budget.paused && !result.summary.backlogRemaining && !blockers.length) {
       await deliverEditorialMail(prisma, process.env, completedAt, fetch, undefined, true, exclusions);
       break;

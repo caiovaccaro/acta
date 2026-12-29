@@ -1,7 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 
-export async function assessWeeklyCompletion(db: PrismaClient, runId: string, now = new Date(), allowExclusions = false) {
+export async function assessWeeklyCompletion(db: PrismaClient, runId: string, now = new Date(), noProgressSlices = 0) {
+  const allowExclusions = noProgressSlices >= 3;
   const start = new Date(weekKey(now).slice('weekly/'.length));
   const stages = await db.pipelineStageRun.findMany({
     where: { OR: [{ pipelineRunId: runId }, {

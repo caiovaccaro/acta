@@ -23,11 +23,14 @@ test('weekly email waits for feed failures, unsettled crawls and analysis even w
   stages[0].metrics.feedsFailed = 0;
   stages[2].metrics.backlogRemaining = false;
   stages.find(({ stage }) => stage === 'content_generation').metrics.deferred = 0;
-  const ongoing = await assessWeeklyCompletion(db, 'run', new Date(), true);
+  const ongoing = await assessWeeklyCompletion(db, 'run', new Date(), 3);
   assert.deepEqual(ongoing.blockers, ['weekly_crawls_without_articles']);
   status = 'failed';
   stages[0].metrics.feedsFailed = 2;
-  const settled = await assessWeeklyCompletion(db, 'run', new Date(), true);
+  const beforeRetryLimit = await assessWeeklyCompletion(db, 'run', new Date(), 2);
+  assert.deepEqual(beforeRetryLimit.blockers, ['rss_incomplete', 'weekly_crawls_without_articles']);
+  assert.deepEqual(beforeRetryLimit.exclusions, []);
+  const settled = await assessWeeklyCompletion(db, 'run', new Date(), 3);
   assert.deepEqual(settled.blockers, []);
   assert.match(settled.exclusions.join(' '), /2 RSS feeds.*Fixture · 1 article/);
   stages[0].metrics.feedsFailed = 0;
