@@ -64,7 +64,9 @@
     "modules/db/src/__tests__/operationalHealth.e2e.test.ts",
     "modules/db/src/__tests__/operationalHealth.integration.test.ts",
     "modules/db/src/pipeline/runSlice.ts",
-    "modules/db/src/repositories/pipelineRunRepository.ts"
+    "modules/db/src/repositories/pipelineRunRepository.ts",
+    "scripts/pipeline/validate-production-workflow.mjs",
+    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs"
   ],
   "trackedPaths": [
     "apps/crawler/src/jobs/pipelineCrawl.js",
@@ -119,7 +121,9 @@
     "modules/db/src/__tests__/operationalHealth.e2e.test.ts",
     "modules/db/src/__tests__/operationalHealth.integration.test.ts",
     "modules/db/src/pipeline/runSlice.ts",
-    "modules/db/src/repositories/pipelineRunRepository.ts"
+    "modules/db/src/repositories/pipelineRunRepository.ts",
+    "scripts/pipeline/validate-production-workflow.mjs",
+    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs"
   ],
   "issue": "CAI-273",
   "reportPath": "governance-reports/CAI-273.json"
