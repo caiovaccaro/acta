@@ -61,6 +61,7 @@ export async function refreshDatabaseOutletFeeds() {
         orderBy: { name: 'asc' },
     });
     let requestedFeeds = 0;
+    const failedFeedLabels = [];
 
     for (const outlet of outlets) {
         const outletConfig = outletConfigFromRecord(outlet);
@@ -79,12 +80,14 @@ export async function refreshDatabaseOutletFeeds() {
             continue;
         }
         requestedFeeds += rssRequests.length;
+        const finishedFeeds = new Set();
         const rssCrawler = new CheerioCrawler({
             requestQueue: await openIsolatedQueue('rss'),
             requestHandler: async (context) => {
                 const candidates = [];
                 await currentRssBatch.run(candidates, () => cheerioRouter(context));
                 successfulBatches.push(candidates);
+                finishedFeeds.add(context.request.url);
             },
             maxRequestsPerCrawl: rssRequests.length,
             additionalMimeTypes: ['application/rss+xml', 'application/atom+xml'],
@@ -95,6 +98,11 @@ export async function refreshDatabaseOutletFeeds() {
             await rssCrawler.run(rssRequests);
         } catch (error) {
             console.error('RSS refresh failed for one outlet');
+        }
+        for (const request of rssRequests) {
+            if (!finishedFeeds.has(request.url)) failedFeedLabels.push(
+                outlet.name + (request.userData.feedName ? ' · ' + request.userData.feedName : ''),
+            );
         }
     }
 
@@ -108,6 +116,7 @@ export async function refreshDatabaseOutletFeeds() {
         outlets: outlets.length,
         feedsProcessed,
         feedsFailed,
+        failedFeedLabels,
         discovered: currentCrawlIds.length,
         currentCrawlIds,
     };

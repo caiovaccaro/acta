@@ -226,6 +226,16 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(mail.size, 4);
   assert.equal(await prisma.question.count({ where: { validationStatus: 'needs_reformulation' } }), 1);
   assert.equal(await prisma.editorialMail.count({ where: { acceptedAt: { not: null } } }), 4);
+  const now = new Date();
+  const exclusions = ['Fixture News · World RSS unavailable', 'Fixture News · 2 article crawls failed after retries.'];
+  const sendCompletion = () => deliverEditorialMail(prisma, env, now, transport, undefined, true, exclusions);
+  await Promise.all([sendCompletion(), sendCompletion()]);
+  const completed = JSON.parse(mail.get(weekKey(now) + '/complete'));
+  assert.match(completed.text, /Sources excluded after retries/);
+  assert.match(completed.text, /Fixture News · World RSS unavailable/);
+  assert.match(completed.html, /Fixture News · 2 article crawls failed after retries/);
+  assert.equal(await prisma.editorialMail.count({ where: { key: weekKey(now) + '/complete', acceptedAt: { not: null } } }), 1);
+
 });
 
 test('weekly key changes at UTC Monday across year boundaries', () => {

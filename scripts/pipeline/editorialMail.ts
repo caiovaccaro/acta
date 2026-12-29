@@ -9,7 +9,7 @@ import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 export { weekKey };
 
 export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.ProcessEnv, now = new Date(),
-  fetchImpl: typeof fetch = fetch, receiptRunId?: string, completionVerified = false) {
+  fetchImpl: typeof fetch = fetch, receiptRunId?: string, completionVerified = false, exclusions: string[] = []) {
   const config = resolveNotificationConfig(env);
   if (config.disabled) return;
   if (config.missing || !env.ACTA_PUBLIC_URL || !env.ACTA_ADMIN_URL) throw new Error('Editorial mail configuration missing');
@@ -70,6 +70,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     const quotaLimited = tavilyStages.some(({ metrics }) =>
       ['quota', 'weekly_cap', 'rate_limited'].includes(String((metrics as { degraded?: string } | null)?.degraded)));
     const receipts: string[] = [];
+    if (exclusions.length) receipts.push(['Sources excluded after retries', ...exclusions].join('\n'));
     let articleSlots = 5;
     for (const run of weeklyRuns) {
       const body = await buildEditorialReceipt(db, run.id, config.publicUrl, config.adminUrl, topics, articleSlots);

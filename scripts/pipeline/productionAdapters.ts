@@ -236,6 +236,7 @@ export function createProductionStageAdapters(
           discovered: result.discovered,
           feedsProcessed: result.feedsProcessed,
           feedsFailed: result.feedsFailed,
+          failedFeedLabels: result.failedFeedLabels,
           outlets: result.outlets,
           current: currentCrawlIds.length,
           currentCrawlIds,
