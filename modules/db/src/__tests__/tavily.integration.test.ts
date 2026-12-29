@@ -65,7 +65,12 @@ describeDatabase('Tavily HTTP and persistence integration', () => {
       query: 'q',
       usedThisWeek: 0,
     }, { apiKey: 'tvly-test', fetchImpl: quotaFetch });
-    expect(quota).toMatchObject({ ok: false, reason: 'rate_limited', signals: [] });
+    expect(quota).toMatchObject({ ok: false, reason: 'quota', signals: [] });
+    for (const [status, reason] of [[429, 'rate_limited'], [432, 'quota']] as const) {
+      const fetchImpl = jest.fn(async () => ({ ok: false, status })) as unknown as typeof fetch;
+      const response = await searchTavilyBasic({ query: 'q', usedThisWeek: 0 }, { apiKey: 'tvly-test', fetchImpl });
+      expect(response).toMatchObject({ ok: false, reason });
+    }
     expect(await db.trendSignal.count()).toBe(1);
   });
 });

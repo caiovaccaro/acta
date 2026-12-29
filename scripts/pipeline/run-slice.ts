@@ -28,7 +28,12 @@ if (weekly) adapters.tavily_trends.run = async (context) => {
 
 let consecutiveStalls = 0;
 try {
-  while (true) {
+  for (let slice = 0; ; slice++) {
+    if (weekly && slice >= 200) {
+      console.warn('Weekly editorial email held at slice limit');
+      process.exitCode = 1;
+      break;
+    }
     const remaining = Math.floor((deadline - Date.now()) / 60_000);
     if (weekly && Number.isFinite(deadline) && remaining < 1) {
       console.warn('Weekly editorial email held at runtime cutoff');
