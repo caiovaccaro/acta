@@ -380,7 +380,7 @@ export function createProductionStageAdapters(
         }, AND: [
           { OR: [{ editorialRunId: null }, { editorialRunId: context.runId }] },
           { OR: [{ topicId: { in: approved.map(({ id }) => id) } },
-            { article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } }] },
+            ...(env.ACTA_EDITORIAL_FOLLOWUP === '1' ? [] : [{ article: { extractedAt: { gte: new Date(Date.now() - 7 * 86400_000) } } }])] },
         ] } } },
         orderBy: [{ extractedAt: 'asc' }, { id: 'asc' }], take: cap + 1,
       }) : [];

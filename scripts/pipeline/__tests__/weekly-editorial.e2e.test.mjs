@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { prisma } from '../../../modules/db/src/index.ts';
 import { findTopicById, convergeTopics } from '../../../modules/db/src/repositories/topicRepository.ts';
 import { loadSoakReport } from '../../../modules/db/src/pipeline/soak.ts';
+import { createPipelineRun, findResumablePipelineRun } from '../../../modules/db/src/repositories/pipelineRunRepository.ts';
 import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
 import { getCurrentVerdict } from '../../../apps/api/src/services/verdictsService.ts';
 import { createProductionStageAdapters } from '../productionAdapters.ts';
@@ -102,16 +103,19 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     { name: 'Israel Gaza war', moderationStatus: 'rejected' },
     ...hidden.map((name) => ({ name, moderationStatus: 'pending' })),
   ] });
+  const fixtureWeek = weekKey(new Date());
+  const fixtureMonday = Date.parse(fixtureWeek.slice('weekly/'.length));
+  const fixtureTime = (iso) => new Date(fixtureMonday + Date.parse(iso) - Date.parse('2026-12-21T00:00Z'));
   await prisma.topic.updateMany({
-    where: { name: { in: names } }, data: { createdAt: new Date('2026-12-21T09:00Z') },
+    where: { name: { in: names } }, data: { createdAt: fixtureTime('2026-12-21T09:00Z') },
   });
   await prisma.topic.create({ data: { name: 'Old pending fixture', moderationStatus: 'pending',
-    createdAt: new Date('2026-12-14T10:00Z') } });
-  const send = (time) => deliverEditorialMail(prisma, env, new Date(time), transport);
+    createdAt: fixtureTime('2026-12-14T10:00Z') } });
+  const send = (time) => deliverEditorialMail(prisma, env, fixtureTime(time), transport, undefined, true);
   await assert.rejects(send('2026-12-21T10:00Z'), /not confirmed/);
   await Promise.all([send('2026-12-21T10:03Z'), send('2026-12-21T10:03Z')]);
   assert.equal(mail.size, 1);
-  const digest = await prisma.editorialMail.findUniqueOrThrow({ where: { key: 'weekly/2026-12-21' } });
+  const digest = await prisma.editorialMail.findUniqueOrThrow({ where: { key: fixtureWeek + '/complete' } });
   assert.equal(digest.topicIds.length, names.length);
   assert.ok(!digest.body.includes('Old pending fixture'));
   for (const name of hidden) assert.ok(!digest.body.includes(name));
@@ -130,8 +134,12 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
-  await Promise.all([send('2026-12-22T11:00Z'), send('2026-12-22T11:00Z')]);
-  assert.equal(await prisma.editorialMail.count({ where: { key: 'question-review/' + draft.id, acceptedAt: { not: null } } }), 1);
+  const sendFollowup = () => deliverEditorialMail(prisma, env, fixtureTime('2026-12-22T11:00Z'), transport, undefined, true, [], true);
+  await Promise.all([sendFollowup(), sendFollowup()]);
+  const review = await prisma.editorialMail.findFirstOrThrow({ where: {
+    key: { startsWith: 'question-batch-review/' }, acceptedAt: { not: null },
+  } });
+  assert.ok(review.body.includes('/admin/questions/' + draft.id + '/edit'));
   assert.equal(mail.size, 2);
   await assert.rejects(prisma.question.update({ where: { id: draft.id }, data: { isActive: true } }),
     /questions_editorial_activation_check/);
@@ -201,7 +209,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   visible = true;
   await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);
-  const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: new Date('2026-12-30T12:00Z') });
+  const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: fixtureTime('2026-12-30T12:00Z') });
   assert.equal((await report()).email.pendingResults, 0);
   assert.match([...mail.values()][2], /Does fixture climate policy work/);
   assert.equal(await prisma.question.count(), 1);
@@ -232,11 +240,16 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     validationStatus: 'pending', isActive: false, validationResults: { editorialApproved: false },
     createdAt: new Date('2025-01-01T00:00Z'),
   } });
+  const historicalTopic = await prisma.topic.create({ data: {
+    name: 'Previously approved historical topic', moderationStatus: 'approved',
+    createdAt: new Date('2025-01-01T00:00Z'),
+  } });
   const scoped = await run();
+  assert.equal((await prisma.topic.findUniqueOrThrow({ where: { id: historicalTopic.id } })).editorialBatchId, null);
   assert.equal(scoped.question_validation.processed, 0);
   assert.equal(scoped.question_validation.backlogRemaining, false);
   assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: legacyDraft.id } })).validationStatus, 'pending');
-  const now = new Date();
+  const now = fixtureTime('2027-01-04T12:00Z');
   const exclusions = ['Fixture News · World RSS unavailable', 'Fixture News · 2 article crawls failed after retries.'];
   const sendCompletion = () => deliverEditorialMail(prisma, env, now, transport, undefined, true, exclusions);
   await Promise.all([sendCompletion(), sendCompletion()]);
@@ -246,6 +259,10 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.match(completed.html, /Fixture News · 2 article crawls failed after retries/);
   assert.equal(await prisma.editorialMail.count({ where: { key: weekKey(now) + '/complete', acceptedAt: { not: null } } }), 1);
 
+  const followupRun = await createPipelineRun({ mode: 'editorial_followup', trigger: 'scheduled' }, prisma);
+  const regularRun = await createPipelineRun({ trigger: 'scheduled' }, prisma);
+  assert.equal((await findResumablePipelineRun(prisma))?.id, regularRun.id);
+  assert.equal((await findResumablePipelineRun(prisma, new Date(), 'editorial_followup'))?.id, followupRun.id);
 });
 
 test('weekly key changes at UTC Monday across year boundaries', () => {

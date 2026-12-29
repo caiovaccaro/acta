@@ -64,6 +64,6 @@ describeDatabase('owner operational health against a stale fixture', () => {
     expect(health.queues.pending).toBe(1);
     expect(health.moderation.topicsPending).toBe(1);
     expect(health.moderation.questionsPending).toBe(1);
-    expect(health.budget.remainingUsd).toBe('30.000000');
+    expect(health.budget.remainingUsd).toBe('50.000000');
   });
 });

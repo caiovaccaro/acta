@@ -459,6 +459,10 @@ priority score =
   + backlog age score
 ```
 
+The original allocation below used a USD 30 model ceiling. The current
+ceiling is USD 50, as documented in the [pipeline soak runbook](pipeline-soak.md).
+The USD 50 overall operating target remains separate.
+
 Initial allocation:
 
 - 70% of each capped slice goes to the highest-scoring Tavily/topic/article work.

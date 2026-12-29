@@ -1,3 +1,4 @@
+import { APPLICATION_LLM_MONTHLY_CEILING_USD } from '../llm/budget';
 import { weekKey } from './editorialWeek';
 import { formatMicrosAsUsd, LEDGER_ZERO, parseDecimalToMicros } from '../llm/usageLedger';
 import { STALE_FRESHNESS_MS } from './health';
@@ -10,7 +11,7 @@ export const STEADY_STATE_CONFIG = {
   maxNewArticles: 20,
   maxAnalysisArticles: 20,
   autoApproveTopics: false,
-  llmMonthlyCeilingUsd: '30.000000',
+  llmMonthlyCeilingUsd: APPLICATION_LLM_MONTHLY_CEILING_USD,
 } as const;
 
 export interface SoakDayMetrics {

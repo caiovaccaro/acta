@@ -11,6 +11,7 @@ import { remainingMonthlyBudget } from '../repositories/llmBudgetRepository';
 import { sumLlmUsageForRun } from '../repositories/llmUsageRepository';
 import {
   createPipelineRun,
+  type PipelineRunMode,
   findResumablePipelineRun,
   heartbeatPipelineRun,
   transitionPipelineRun,
@@ -87,6 +88,7 @@ export interface SliceResult {
 
 export interface RunSliceOptions {
   argv: readonly string[];
+  mode?: PipelineRunMode;
   env?: NodeJS.ProcessEnv;
   db?: PrismaClient;
   adapters?: StageAdapterMap;
@@ -173,8 +175,9 @@ export async function runPipelineSlice(options: RunSliceOptions): Promise<SliceR
       : undefined
   );
 
-  const existing = await findResumablePipelineRun(db, now);
+  const existing = await findResumablePipelineRun(db, now, options.mode);
   const run = existing ?? await createPipelineRun({
+    mode: options.mode,
     trigger: config.trigger,
     deadlineAt,
     summary: { budget: { enforced: true } },

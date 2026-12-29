@@ -23,3 +23,7 @@ Once three consecutive slices make no progress, report unavailable RSS feeds and
 Weekly validation scope uses a UTC week and open approved batches. An older unrelated draft stays pending for a separate editorial decision. Weekly operation does not archive it, buy validation for it, or count it as weekly backlog. The same scope controls selection, the conditional save, and the pending count.
 
 The existing PostgreSQL activation and marker constraints apply to tracked drafts. The admin route records approval and activation in one serializable transaction using the draft version. Automated validation keeps a draft inactive and cannot overwrite one that has already been approved or activated. The database test rejects activation without approval, blocks malformed markers, and checks that only one of eight competing writes can activate a draft. The completion gate holds the weekly email until in-scope automated validation finishes.
+
+## Scheduled approval follow-up
+
+A 15-minute GitHub Actions schedule runs alongside the six-hour source intake. The two workers share a production lease and maintain separate resumable checkpoints. The approval worker begins new question discovery only for approved topics created in the current UTC week and included in that week’s accepted moderation report. It sends one question-review email per batch after validation. After approval, the worker processes retained evidence and emails final status once the generated overview and public verdict are verified.

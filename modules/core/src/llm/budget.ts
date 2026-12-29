@@ -1,6 +1,6 @@
 import { formatMicrosAsUsd, LEDGER_ZERO, parseDecimalToMicros } from './usageLedger';
 
-export const APPLICATION_LLM_MONTHLY_CEILING_USD = '30.000000';
+export const APPLICATION_LLM_MONTHLY_CEILING_USD = '50.000000';
 
 export const RESERVATION_ESTIMATES_USD = {
   classification: '0.050000',

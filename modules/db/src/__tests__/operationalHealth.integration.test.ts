@@ -78,7 +78,7 @@ describeDatabase('authenticated operational health snapshot', () => {
     expect(health.freshness.status).toBe('stale');
     expect(health.queues).toMatchObject({ pending: 1, inProgress: 1, failed: 1 });
     expect(health.moderation).toMatchObject({ topicsPending: 1, questionsPending: 1 });
-    expect(health.budget.ceilingUsd).toBe('30.000000');
+    expect(health.budget.ceilingUsd).toBe('50.000000');
     expect(health.budget.remainingUsd).toBeDefined();
   });
 });

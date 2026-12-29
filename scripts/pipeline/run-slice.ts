@@ -3,10 +3,12 @@
 import { prisma } from '../../modules/db/src/index';
 import { runPipelineSlice } from '../../modules/db/src/pipeline/runSlice';
 import { createProductionStageAdapters } from './productionAdapters';
+import { hasEditorialFollowupWork } from './editorialCycle';
 import { deliverEditorialMail } from './editorialMail';
 import { assessWeeklyCompletion } from './weeklyCompletion';
 
 const weekly = process.env.ACTA_WEEKLY_EDITORIAL === '1';
+const followup = weekly && process.env.ACTA_EDITORIAL_FOLLOWUP === '1';
 const args = process.argv.slice(2);
 const runtimeArg = args.find((arg) => arg.startsWith('--max-runtime-minutes='));
 const maxMinutes = Number(runtimeArg?.split('=')[1]);
@@ -26,9 +28,16 @@ if (weekly) adapters.tavily_trends.run = async (context) => {
   return result;
 };
 
+if (followup) {
+  for (const stage of ['tavily_trends', 'rss_refresh', 'tavily_priority', 'article_extraction'] as const) {
+    adapters[stage].run = async () => ({ kind: 'completed', metrics: { skipped: true } });
+  }
+}
+
 let consecutiveStalls = 0;
 try {
-  for (let slice = 0; ; slice++) {
+  const followupWork = !followup || await hasEditorialFollowupWork(prisma);
+  for (let slice = 0; followupWork; slice++) {
     if (weekly && slice >= 200) {
       console.warn('Weekly editorial email held at slice limit');
       process.exitCode = 1;
@@ -40,6 +49,7 @@ try {
       break;
     }
     const result = await runPipelineSlice({
+      mode: followup ? "editorial_followup" : "production",
       env: weekly ? { ...process.env, PIPELINE_EMAIL_DISABLED: '1' } : process.env,
       argv: weekly && runtimeArg && Number.isFinite(deadline)
         ? args.map((arg) => arg === runtimeArg ? '--max-runtime-minutes=' + remaining : arg)
@@ -55,6 +65,11 @@ try {
       continue;
     }
     if (result.summary.status !== 'completed') break;
+    // Editorial approval email does not depend on RSS or Tavily coverage.
+    if (followup) {
+      await deliverEditorialMail(prisma, process.env, new Date(), fetch, undefined, true, [], true);
+      break;
+    }
 
     const runId = result.summary.runId;
     if (!runId) throw new Error('Missing completed pipeline run ID');
