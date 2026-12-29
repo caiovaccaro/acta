@@ -8,6 +8,7 @@ export interface ResendClientConfig {
   timeoutMs?: number;
   endpoint?: string;
   idempotencyKey?: string;
+  html?: string;
 }
 
 export interface ResendSendResult {
@@ -74,6 +75,7 @@ export async function sendResendEmail(
         to: [config.to],
         subject: input.subject,
         text: input.text,
+        ...(config.html ? { html: config.html } : {}),
       }),
     });
     if (!response.ok) {

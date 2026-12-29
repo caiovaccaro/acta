@@ -1,3 +1,4 @@
+import { weekKey } from '../../modules/core/src/operations/editorialWeek';
 import { excludedCategory } from '../../modules/core/src/analysis/editorialExclusions';
 import { installEditorialStages, pendingBatches } from './editorialCycle';
 import type { PrismaClient } from '@prisma/client';
@@ -57,13 +58,15 @@ function asIdList(value: unknown, field: 'currentCrawlIds' | 'claimedIds' = 'cur
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
 }
 
-async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<Set<string>> {
+async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string, weekly = false): Promise<Set<string>> {
   const run = await db.pipelineRun.findUniqueOrThrow({
     where: { id: runId }, select: { startedAt: true, createdAt: true },
   });
+  const started = run.startedAt ?? run.createdAt;
+  const cutoff = weekly ? new Date(weekKey(started).slice('weekly/'.length)) : started;
   const stages = await db.pipelineStageRun.findMany({
     where: {
-      pipelineRunId: runId,
+      ...(weekly ? { pipelineRun: { createdAt: { gte: cutoff, lte: started } } } : { pipelineRunId: runId }),
       stage: { in: ['rss_refresh', 'tavily_priority'] },
       status: 'completed',
     },
@@ -77,9 +80,9 @@ async function loadCurrentRunCrawlIds(db: PrismaClient, runId: string): Promise<
       if (inserted.has(id)) ids.add(id);
     }
   }
-  // A stale checkpoint cannot authorize a pending row from an earlier run.
+  // A checkpoint cannot authorize a row outside the active run or weekly batch.
   const current = await db.crawlRequest.findMany({
-    where: { id: { in: [...ids] }, createdAt: { gte: run.startedAt ?? run.createdAt } },
+    where: { id: { in: [...ids] }, createdAt: { gte: cutoff } },
     select: { id: true, url: true },
   });
   return new Set(current.filter(({ url }) => validCrawlUrl(url)).map(({ id }) => id));
@@ -254,7 +257,7 @@ export function createProductionStageAdapters(
       let stored = 0;
       let failed = 0;
 
-      const currentIds = await loadCurrentRunCrawlIds(options.db, context.runId);
+      const currentIds = await loadCurrentRunCrawlIds(options.db, context.runId, weekly);
 
       if (!currentIds.size) {
         return {

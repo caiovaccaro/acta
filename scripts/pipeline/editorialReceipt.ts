@@ -6,7 +6,7 @@ function sourceLink(value: string): string {
 }
 
 export async function buildEditorialReceipt(db: PrismaClient, runId: string, publicUrl: string,
-  adminUrl: string, pendingTopics: Array<{ id: string; name: string; createdAt: Date }>) {
+  adminUrl: string, pendingTopics: Array<{ id: string; name: string; createdAt: Date }>, articleLimit = Number.POSITIVE_INFINITY) {
   const run = await db.pipelineRun.findUniqueOrThrow({ where: { id: runId } });
   const stages = await db.pipelineStageRun.findMany({ where: { pipelineRunId: runId } });
   const extraction = stages.find((stage) => stage.stage === 'article_extraction');
@@ -49,7 +49,7 @@ export async function buildEditorialReceipt(db: PrismaClient, runId: string, pub
     ? value.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
   return [
     'Acta production run ' + run.id,
-    section('Extracted articles', articles.map((a) => [a.title, a.outlet.name, sourceLink(a.url)].join('\n'))),
+    section('Extracted articles', articles.slice(0, articleLimit).map((a) => [a.title, a.outlet.name, sourceLink(a.url)].join('\n'))),
     section('Saved stances', stances.map((s) => [
       s.article.title + ' → ' + s.articleAnalysisAttempt.stance,
       sourceLink(s.article.url), s.question.questionText, publicQuestion(s.questionId),
