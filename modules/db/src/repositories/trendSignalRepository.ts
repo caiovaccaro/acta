@@ -19,7 +19,7 @@ export async function countTavilySearches(
 export async function reserveTavilySearch(
   input: { now: Date; queryGroup: string; query: string; pipelineRunId: string },
   db: PrismaClient,
-): Promise<string | null> {
+): Promise<{ id: string; usedThisWeek: number } | null> {
   const day = searchLogDay(input.now);
   const weekStart = weekKey(input.now).slice('weekly/'.length);
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -34,7 +34,8 @@ export async function reserveTavilySearch(
             query: input.query, pipelineRunId: input.pipelineRunId, status: 'reserved' },
           select: { id: true },
         });
-        return row.id;
+        // The provider call uses the count immediately before this reservation.
+        return { id: row.id, usedThisWeek };
       }, { isolationLevel: 'Serializable' });
     } catch (error) {
       const conflict = error && typeof error === 'object' && 'code' in error && error.code === 'P2034';

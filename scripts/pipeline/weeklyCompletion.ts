@@ -9,12 +9,15 @@ export async function weeklyCompletionBlockers(db: PrismaClient, runId: string, 
       stage: { in: ['rss_refresh', 'tavily_priority'] },
     }] },
   });
-  const metrics = (stage: string) => stages.find((row) => row.pipelineRunId === runId && row.stage === stage)
+  const metrics = (stage: string) => stages.find((row) => row.pipelineRunId === runId && row.stage === stage && row.status === 'completed')
     ?.metrics as Record<string, unknown> | undefined;
 
   const blockers: string[] = [];
   const rss = metrics('rss_refresh');
-  if (rss?.feedsFailed !== 0 || !Number(rss.feedsProcessed)) blockers.push('rss_incomplete');
+  if (rss?.feedsFailed !== 0 || typeof rss.feedsProcessed !== 'number' || rss.feedsProcessed < 1) blockers.push('rss_incomplete');
+  const extraction = metrics('article_extraction');
+  if (!extraction || extraction.failed !== 0 || extraction.claimsInProgress !== 0 ||
+    extraction.backlogRemaining !== false) blockers.push('extraction_incomplete');
   const ids = new Set<string>();
   for (const stage of stages) {
     if (stage.stage !== 'rss_refresh' && stage.stage !== 'tavily_priority') continue;
@@ -29,8 +32,9 @@ export async function weeklyCompletionBlockers(db: PrismaClient, runId: string, 
 
   const analysis = metrics('stance_classification');
   if (!analysis || analysis.skipped === true || analysis.backlogRemaining !== false) blockers.push('analysis_incomplete');
+  if (!metrics('verdict_recalculation')) blockers.push('verdicts_incomplete');
   const generation = metrics('content_generation');
-  if (!generation || generation.skipped || Number(generation.deferred) || Number(generation.retryLimitReached)) {
+  if (!generation || generation.skipped || generation.deferred !== 0 || generation.retryLimitReached !== 0) {
     blockers.push('content_incomplete');
   }
   return blockers;

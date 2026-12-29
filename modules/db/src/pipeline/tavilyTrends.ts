@@ -33,11 +33,11 @@ export function createTavilyTrendsAdapter(options: {
         }, options.db);
         if (!reservation) { degraded = 'weekly_cap'; break; }
         const result = await searchTavilyBasic({
-          query: group.query, usedThisWeek: 0,
+          query: group.query, usedThisWeek: reservation.usedThisWeek,
         }, config);
         searches += 1;
         await options.db.tavilySearchLog.update({
-          where: { id: reservation },
+          where: { id: reservation.id },
           data: { status: tavilyLogStatus(result), resultCount: result.signals.length },
         });
         if (result.ok) {

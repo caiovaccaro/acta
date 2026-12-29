@@ -8,8 +8,10 @@ test('weekly email waits for feed failures, unsettled crawls and analysis even w
     ['rss_refresh', { feedsFailed: 2, feedsProcessed: 20, currentCrawlIds: ['one'] }],
     ['tavily_trends', { searches: 1, degraded: 'quota' }],
     ['stance_classification', { backlogRemaining: true }],
-    ['content_generation', { deferred: 1 }],
-  ].map(([stage, metrics]) => ({ stage, metrics, pipelineRunId: 'run' }));
+    ['article_extraction', { failed: 0, claimsInProgress: 0, backlogRemaining: false }],
+    ['verdict_recalculation', { recalculated: 1 }],
+    ['content_generation', { deferred: 1, retryLimitReached: 0 }],
+  ].map(([stage, metrics]) => ({ stage, metrics, pipelineRunId: 'run', status: 'completed' }));
   let pending = 1;
   const db = {
     pipelineStageRun: { findMany: async () => stages },
@@ -20,9 +22,11 @@ test('weekly email waits for feed failures, unsettled crawls and analysis even w
   ]);
   stages[0].metrics.feedsFailed = 0;
   stages[2].metrics.backlogRemaining = false;
-  stages[3].metrics.deferred = 0;
+  stages.find(({ stage }) => stage === 'content_generation').metrics.deferred = 0;
   pending = 0;
   assert.deepEqual(await weeklyCompletionBlockers(db, 'run'), []);
+  stages.find(({ stage }) => stage === 'verdict_recalculation').status = 'failed';
+  assert.deepEqual(await weeklyCompletionBlockers(db, 'run'), ['verdicts_incomplete']);
 });
 
 test('branded email keeps links and escapes untrusted headings', () => {
