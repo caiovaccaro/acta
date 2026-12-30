@@ -143,6 +143,10 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
+  const manual = await prisma.question.create({ data: {
+    topicId: draft.topicId, questionText: 'Manual editorial seed', source: 'seeded',
+    isActive: true, validationStatus: 'validated',
+  } });
   const untracked = await prisma.question.create({ data: {
     topicId: draft.topicId, questionText: 'Untracked automated question',
     source: 'auto_discovered', isActive: true, validationStatus: 'validated',
@@ -157,6 +161,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const staleAdapters = createProductionStageAdapters({ db: prisma, env, llmProvider: {} });
   const staleContext = { runId: staleRun.id, heartbeat: async () => {} };
   assert.equal((await staleAdapters.verdict_recalculation.run(staleContext)).metrics.recalculated, 0);
+  const manualEligible = await prisma.question.findUniqueOrThrow({ where: { id: manual.id } });
+  assert.equal(manualEligible.isActive && manualEligible.source === 'seeded', true);
   assert.equal(await prisma.verdict.count({ where: { questionId: draft.id } }), 0);
   const staleVerdict = await prisma.verdict.create({ data: {
     questionId: draft.id, month: staleMonth, verdictLabel: 'Unclear', confidence: 0, supportShare: 0.5, variance: 1,
@@ -166,6 +172,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await prisma.verdict.delete({ where: { id: staleVerdict.id } });
   await prisma.pipelineRun.delete({ where: { id: staleRun.id } });
   await prisma.question.delete({ where: { id: untracked.id } });
+  await prisma.question.delete({ where: { id: manual.id } });
   const sendFollowup = () => deliverEditorialMail(prisma, env, fixtureTime('2026-12-22T11:00Z'), transport, undefined, true, [], true);
   await Promise.all([sendFollowup(), sendFollowup()]);
   const review = await prisma.editorialMail.findFirstOrThrow({ where: {
