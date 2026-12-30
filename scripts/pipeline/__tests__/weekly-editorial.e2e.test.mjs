@@ -332,5 +332,6 @@ test('question edits reject client-supplied approval records and invalid flags',
   assert.match(editorialUpdateError({ isActive: 1 }), /must be a boolean/);
   assert.match(editorialUpdateError({ isActive: false, approveEditorialQuestion: true, validationStatus: 'validated' }), /must activate/);
   assert.match(editorialUpdateError({ isActive: true, approveEditorialQuestion: true, validationStatus: 'pending' }), /validated question/);
+  assert.match(editorialUpdateError({ isActive: true, validationStatus: 'pending' }), /must be validated/);
   assert.equal(editorialUpdateError({ isActive: true, validationStatus: 'validated', approveEditorialQuestion: true }), null);
 });

@@ -34,6 +34,9 @@ export function editorialUpdateError(body: unknown): string | null {
     return 'Approval must activate a validated question.';
   }
   if ('isActive' in body && typeof body.isActive !== 'boolean') return 'Active status must be a boolean.';
+  if (body.isActive === true && body.validationStatus !== undefined && body.validationStatus !== 'validated') {
+    return 'An active question must be validated.';
+  }
   return null;
 }
 

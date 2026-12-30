@@ -77,6 +77,9 @@ export async function PUT(
         (isActive === true && !current.isActive && current.source === 'auto_discovered'))) {
         return NextResponse.json({ error: 'This question has no editorial draft to approve.' }, { status: 409 });
       }
+      if (isActive === true && validationStatus !== 'validated') {
+        return NextResponse.json({ error: 'An active question must be validated.' }, { status: 409 });
+      }
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
