@@ -14,6 +14,8 @@ const root = path.resolve(import.meta.dirname, '../../..');
 test('production workflow is read-only, bounded, and scheduled safely', async () => {
   const source = await readProductionWorkflow(root);
   assert.equal(validateWorkflowDocument(source), true);
+  assert.throws(() => validateWorkflowDocument(source.replace('cron: "0 9 * * 1"', 'cron: "0 */6 * * *"')),
+    /weekly on Monday/);
   assert.throws(() => validateWorkflowDocument(source.replace('acta-editorial-followup', 'acta-production-pipeline')),
     /isolate editorial follow-up/);
   assert.throws(() => validateWorkflowDocument(source.replace('cron: "10,25,40,55 * * * *"', 'cron: "10 * * * *"')),

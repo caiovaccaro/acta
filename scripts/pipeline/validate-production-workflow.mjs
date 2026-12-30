@@ -37,8 +37,8 @@ export function validateWorkflowDocument(source) {
   if (!/cancel-in-progress:\s*false/.test(source)) {
     throw new Error('workflow must not cancel an in-progress slice');
   }
-  if (!/cron:\s*"0 \*\/6 \* \* \*"/.test(source)) {
-    throw new Error('workflow must schedule every six hours');
+  if (!source.includes('cron: "0 9 * * 1"')) {
+    throw new Error('workflow must schedule weekly on Monday at 09:00 UTC');
   }
   if (!source.includes('cron: "10,25,40,55 * * * *"') ||
       !source.includes("ACTA_EDITORIAL_FOLLOWUP: ${{ github.event.schedule == '10,25,40,55 * * * *' && '1' || '0' }}")) {

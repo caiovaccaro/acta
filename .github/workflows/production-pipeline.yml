@@ -2,7 +2,7 @@ name: Production pipeline
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "0 9 * * 1"
     - cron: "10,25,40,55 * * * *"
   workflow_dispatch:
     inputs:
