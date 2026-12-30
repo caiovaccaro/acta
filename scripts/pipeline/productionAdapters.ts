@@ -627,7 +627,7 @@ export function createProductionStageAdapters(
         });
         const article = evidence.slice(0, 5).find(({ article }) => article.id === quote.articleId)?.article;
         const excerpt = quote.text.trim().replace(/\s+/g, ' ');
-        if (article && excerpt.length >= 20 && article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
+        if (article && excerpt.length >= 20 && excerpt.length <= 280 && article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
           await options.db.verdict.update({ where: { id: verdict.id }, data: { featuredPerspective: {
             text: excerpt, articleId: article.id, articleTitle: article.title,
             outletName: article.outlet.name, articleUrl: article.url,
@@ -657,7 +657,7 @@ export function createProductionStageAdapters(
             const { quotes } = await provider.extractQuotes({ article, question,
               stance: articleAnalysisAttempt.stance, maxQuotes: 1 });
             const excerpt = quotes[0]?.text.trim().replace(/\s+/g, ' ');
-            if (excerpt && excerpt.length >= 20 && article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
+            if (excerpt && excerpt.length >= 20 && excerpt.length <= 280 && article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
               verified.push({ articleId: article.id, text: excerpt });
             }
             await context.heartbeat();

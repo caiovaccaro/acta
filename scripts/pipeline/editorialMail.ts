@@ -174,7 +174,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       }
       sections.push([topic.name, ...lines].join('\n\n'));
     }
-    if (overdue.length && followupOnly) await send('results-delayed/' + batch, topics.map(({ id }) => id),
+    if (overdue.length && followupOnly) await send('results-delayed/' + batch + '/' + Math.floor(now.getTime() / (24 * 3600_000)), topics.map(({ id }) => id),
       'Acta publication needs attention', ['These approved questions have been awaiting complete public results for at least 24 hours. The pipeline will continue retrying.', ...overdue].join('\n\n'));
     if (sections.length === topics.length) {
       await send('results/' + batch, topics.map(({ id }) => id), 'Acta final status for approved questions', sections.join('\n\n'));
