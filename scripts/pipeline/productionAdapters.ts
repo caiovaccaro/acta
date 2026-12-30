@@ -360,18 +360,16 @@ export function createProductionStageAdapters(
     },
   };
 
-  const editorialApprovalIntroducedAt = new Date('2026-12-28T13:00:00Z');
   const isEditoriallyEligible = (question: {
-    isActive: boolean; validationStatus: string; validationResults: unknown; source: string; createdAt: Date;
+    isActive: boolean; validationStatus: string; validationResults: unknown; source: string;
   }) => {
     if (!question.isActive) return false;
     const review = question.validationResults;
     const tracked = review !== null && typeof review === 'object' && 'editorialApproved' in review;
     if (tracked) return question.validationStatus === 'validated'
       && typeof review.editorialApproved === 'boolean' && review.editorialApproved === true;
-    // Manual seeds are curated by admins. Only pre-migration automated questions
-    // retain their previous active status when no editorial marker exists.
-    return question.source !== 'auto_discovered' || question.createdAt < editorialApprovalIntroducedAt;
+    // A manually curated seed has no automated draft to approve.
+    return question.source !== 'auto_discovered';
   };
 
   adapters.stance_classification = {
@@ -532,7 +530,7 @@ export function createProductionStageAdapters(
         ?? [];
       const questionIds = weekly && candidates.length ? (await options.db.question.findMany({
         where: { id: { in: candidates }, isActive: true, topic: { moderationStatus: 'approved' } },
-        select: { id: true, isActive: true, validationStatus: true, validationResults: true, source: true, createdAt: true },
+        select: { id: true, isActive: true, validationStatus: true, validationResults: true, source: true },
       })).filter(isEditoriallyEligible).map(({ id }) => id) : candidates;
       const verdicts = questionIds.length > 0
         ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)

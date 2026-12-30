@@ -122,6 +122,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       continue;
     }
     const sections: string[] = [];
+    const overdue: string[] = [];
     for (const topic of topics) {
       const questions = await db.question.findMany({
         where: { topicId: topic.id, topic: { moderationStatus: 'approved' }, isActive: true, validationStatus: 'validated' },
@@ -163,13 +164,18 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
           })].join('\n'));
       }
       if (!lines.length || lines.length !== questions.length) {
+        const incomplete = questions.filter(({ id }) => !verifiedQuestionIds.has(id));
         console.warn('Final editorial mail awaiting complete public results', {
-          batch, topicId: topic.id, questionIds: questions.filter(({ id }) => !verifiedQuestionIds.has(id)).map(({ id }) => id),
+          batch, topicId: topic.id, questionIds: incomplete.map(({ id }) => id),
         });
-        break;
+        overdue.push(...incomplete.filter(({ updatedAt }) => now.getTime() - updatedAt.getTime() >= 24 * 3600_000)
+          .map(({ id, questionText }) => [questionText, new URL('/admin/questions/' + id + '/edit', config.adminUrl).href].join('\n')));
+        continue;
       }
       sections.push([topic.name, ...lines].join('\n\n'));
     }
+    if (overdue.length && followupOnly) await send('results-delayed/' + batch, topics.map(({ id }) => id),
+      'Acta publication needs attention', ['These approved questions have been awaiting complete public results for at least 24 hours. The pipeline will continue retrying.', ...overdue].join('\n\n'));
     if (sections.length === topics.length) {
       await send('results/' + batch, topics.map(({ id }) => id), 'Acta final status for approved questions', sections.join('\n\n'));
     }

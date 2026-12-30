@@ -182,7 +182,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     }), /questions_editorial_marker_type_check/);
   }
   const activate = () => prisma.question.updateMany({
-    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated' },
+    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated',
+      validationResults: { path: ['editorialApproved'], equals: false } },
     data: { isActive: true, validationResults: { editorialApproved: true } },
   });
   const concurrent = await Promise.all(Array.from({ length: 8 }, activate));

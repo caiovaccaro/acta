@@ -85,7 +85,7 @@ export default function QuestionDetail() {
   }
 
   const verdictLabel = verdict?.verdictLabel;
-  const supportPercentage = Number.isFinite(verdict?.supportShare) && verdict
+  const supportPercentage = verdict && verdict.articleCount > 0 && Number.isFinite(verdict.supportShare)
     ? Math.round(verdict.supportShare * 100) : null;
 
   // Get unique outlets

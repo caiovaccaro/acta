@@ -88,6 +88,8 @@ export async function PUT(
           updatedAt: new Date(body.expectedUpdatedAt),
           topicId: current.topicId,
           validationStatus: current.validationStatus,
+          isActive: current.isActive,
+          ...(editorialApproval ? { validationResults: { path: ['editorialApproved'], equals: review.editorialApproved } } : {}),
         },
         data: {
           questionText,
