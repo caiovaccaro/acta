@@ -195,6 +195,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   });
   const concurrent = await Promise.all(Array.from({ length: 8 }, activate));
   assert.equal(concurrent.filter(({ count }) => count === 1).length, 1);
+  assert.equal(concurrent.reduce((total, { count }) => total + count, 0), 1);
   const activated = await prisma.question.findUniqueOrThrow({ where: { id: draft.id } });
   assert.equal(activated.isActive, true);
   assert.equal(activated.validationResults.editorialApproved, true);

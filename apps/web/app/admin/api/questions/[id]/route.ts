@@ -80,6 +80,10 @@ export async function PUT(
       if (isActive === true && validationStatus !== 'validated') {
         return NextResponse.json({ error: 'An active question must be validated.' }, { status: 409 });
       }
+      if (body.approveEditorialQuestion === true
+        && (!editorialApproval || isActive !== true || validationStatus !== 'validated')) {
+        return NextResponse.json({ error: 'Approval requires a validated editorial draft and activation.' }, { status: 409 });
+      }
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
