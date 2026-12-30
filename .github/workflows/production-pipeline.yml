@@ -84,7 +84,7 @@ jobs:
           MAX_ANALYSIS="${{ github.event.inputs.max_analysis_articles || '20' }}"
           TRIGGER="${{ github.event.inputs.trigger || 'scheduled' }}"
           RUNTIME=285
-          if [[ "$ACTA_EDITORIAL_FOLLOWUP" == 1 ]]; then RUNTIME=12; fi
+          if [[ "$ACTA_EDITORIAL_FOLLOWUP" == 1 ]]; then RUNTIME=60; fi
           npm run pipeline:run-slice -- \
             --max-runtime-minutes="$RUNTIME" \
             --max-new-articles="$MAX_NEW" \

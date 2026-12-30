@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   parsePositiveCap,
@@ -23,6 +24,15 @@ test('production workflow is read-only, bounded, and scheduled safely', async ()
   assert.doesNotMatch(source, /printenv/);
   assert.match(source, /npm ci --include=dev/);
   assert.match(source, /NODE_ENV:\s*production/);
+});
+
+test('editorial follow-up can claim work before its deadline reserve', async () => {
+  const source = await readProductionWorkflow(root);
+  const deadline = await readFile(path.join(root, 'modules/db/src/pipeline/deadline.ts'), 'utf8');
+  const runtime = Number(source.match(/ACTA_EDITORIAL_FOLLOWUP" == 1 ]]; then RUNTIME=(\d+)/)?.[1]);
+  const reserve = Number(deadline.match(/DEFAULT_CLAIM_RESERVE_MS = (\d+) \* 60 \* 1000/)?.[1]);
+  // The slice runner rounds down the remaining runtime before passing it on.
+  assert.ok(runtime - 1 > reserve);
 });
 
 test('dispatch inputs reject unsafe values and accept bounded caps', () => {
