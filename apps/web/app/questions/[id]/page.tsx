@@ -19,7 +19,7 @@ export default function QuestionDetail() {
   const questionId = params?.id as string;
   
   const { data: question, isLoading: questionLoading } = useQuestion(questionId);
-  const { data: verdict } = useVerdict(questionId || '', undefined);
+  const { data: verdict, isPending: verdictPending } = useVerdict(questionId || '', undefined);
   const { data: debateCard } = useDebateCard(questionId || '', undefined);
   const { data: consensus } = useConsensusThermometer(questionId || '', undefined);
   const { data: countryStances } = useCountryStances(questionId || '', undefined);
@@ -85,8 +85,8 @@ export default function QuestionDetail() {
   }
 
   const verdictLabel = verdict?.verdictLabel;
-  const consensusPercentage =
-    typeof verdict?.confidence === 'number' ? Math.round(verdict.confidence) : 0;
+  const supportPercentage = verdict && verdict.articleCount > 0 && Number.isFinite(verdict.supportShare)
+    ? Math.round(verdict.supportShare * 100) : null;
 
   // Get unique outlets
   const outlets = consensus?.outletStances?.map(os => ({
@@ -95,8 +95,13 @@ export default function QuestionDetail() {
   })) || [];
   const uniqueOutlets = Array.from(new Map(outlets.map(o => [o.name, o])).values());
   const quotesFor = debateCard?.quotesFor ? uniqueByOutlet(debateCard.quotesFor) : [];
-  const quotesAgainst = debateCard?.quotesAgainst ? uniqueByOutlet(debateCard.quotesAgainst) : [];
-  const pointsForDebate = debateCard?.pointsForDebate ? uniqueByOutlet(debateCard.pointsForDebate) : [];
+  const debatePoints = uniqueByOutlet(debateCard?.pointsForDebate ?? []);
+  const dissentQuotes = uniqueByOutlet(debateCard?.quotesAgainst ?? []);
+  const debateSections = [
+    { label: 'Some points for debate', quotes: debatePoints },
+    { label: 'Dissenting quotes', quotes: dissentQuotes.filter((quote) =>
+      !debatePoints.some((point) => point.articleId === quote.articleId && point.text === quote.text)) },
+  ].filter(({ quotes }) => quotes.length);
 
   return (
     <main className="flex w-full flex-1 justify-center py-10 md:py-16 bg-background-lighter">
@@ -136,9 +141,15 @@ export default function QuestionDetail() {
             )}
 
             <div className="flex flex-col gap-5">
-              <p className="text-lg text-text-muted leading-relaxed">
-                <span className="font-bold text-text-main">{consensusPercentage}% consensus</span> based on the perspective of <span className="font-bold text-text-main">{verdict?.articleCount || 0}</span> journalists from <span className="font-bold text-text-main">{verdict?.outletCount || 0}</span> publications.
-              </p>
+              {verdict && supportPercentage !== null ? (
+                <p className="text-lg text-text-muted leading-relaxed">
+                  <span className="font-bold text-text-main">{supportPercentage}% weighted support</span> across <span className="font-bold text-text-main">{verdict.articleCount}</span> articles from <span className="font-bold text-text-main">{verdict.outletCount}</span> publications.
+                </p>
+              ) : (
+                <p className="text-lg text-text-muted" role="status">
+                  {verdictPending ? 'Loading weighted support…' : 'Weighted support unavailable.'}
+                </p>
+              )}
               {formatLastUpdated(verdict?.calculatedAt) && (
                 <p className="text-sm text-text-muted">
                   Last updated{' '}
@@ -244,16 +255,16 @@ export default function QuestionDetail() {
           )}
 
           {/* Points for Debate Section */}
-          {pointsForDebate.length ? (
-            <div className="border-t border-border-light pt-8">
+          {debateSections.length ? debateSections.map(({ label, quotes }) => (
+            <div key={label} className="border-t border-border-light pt-8">
               <div className="mb-6 flex items-center gap-3">
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-verdict-split/20 text-verdict-split">
                   <HelpCircle className="size-5" strokeWidth={2.5} />
                 </div>
-                <h3 className="text-lg font-bold text-text-main">Some points for debate</h3>
+                <h3 className="text-lg font-bold text-text-main">{label}</h3>
               </div>
               <div className="space-y-6">
-                {pointsForDebate
+                {quotes
                   .filter((point) => point.text && point.text.trim().length > 0) // Only show non-empty quotes
                   .map((point, i) => (
                     <div key={i} className="flex flex-col gap-3">
@@ -287,7 +298,7 @@ export default function QuestionDetail() {
                   ))}
               </div>
             </div>
-          ) : (
+          )) : (
             debateCard?.unknowns && debateCard.unknowns.length > 0 && (
               <div className="border-t border-border-light pt-8">
                 <div className="mb-6 flex items-center gap-3">

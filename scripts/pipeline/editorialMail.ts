@@ -122,15 +122,18 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       continue;
     }
     const sections: string[] = [];
+    const overdue: string[] = [];
     for (const topic of topics) {
       const questions = await db.question.findMany({
         where: { topicId: topic.id, topic: { moderationStatus: 'approved' }, isActive: true, validationStatus: 'validated' },
         include: { verdicts: { orderBy: { month: 'desc' }, take: 1 } },
       });
       const lines: string[] = [];
+      const verifiedQuestionIds = new Set<string>();
       for (const question of questions) {
         const verdict = question.verdicts[0];
-        if (!verdict || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) continue;
+        if (!verdict || !question.contextBlurb?.trim() || !Array.isArray(verdict.overviewBullets)
+          || !verdict.overviewBullets.length) continue;
         const evidence = await db.articleStance.findMany({
           where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
             article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },
@@ -144,6 +147,13 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         const card = await response.json();
         if (card.id !== verdict.id || card.questionId !== question.id || card.month !== verdict.month.toISOString()
           || card.verdictLabel !== verdict.verdictLabel || card.articleCount !== evidence.length || card.outletCount !== new Set(evidence.map(({ article }) => article.outletId)).size) continue;
+        const debateResponse = await fetchImpl(new URL('/api/debate/' + question.id, base), {
+          signal: AbortSignal.timeout(8000), redirect: 'error',
+        });
+        if (!debateResponse.ok) continue;
+        const debate = await debateResponse.json();
+        if (!debate.overviewBullets?.length) continue;
+        verifiedQuestionIds.add(question.id);
         lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
           `${card.articleCount} articles from ${card.outletCount} outlets`,
           new URL('/questions/' + question.id, base).href,
@@ -153,9 +163,19 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
             return article.title + '\n' + link.origin + link.pathname + link.search;
           })].join('\n'));
       }
-      if (!lines.length || lines.length !== questions.length) break;
+      if (!lines.length || lines.length !== questions.length) {
+        const incomplete = questions.filter(({ id }) => !verifiedQuestionIds.has(id));
+        console.warn('Final editorial mail awaiting complete public results', {
+          batch, topicId: topic.id, questionIds: incomplete.map(({ id }) => id),
+        });
+        overdue.push(...incomplete.filter(({ updatedAt }) => now.getTime() - updatedAt.getTime() >= 24 * 3600_000)
+          .map(({ id, questionText }) => [questionText, new URL('/admin/questions/' + id + '/edit', config.adminUrl).href].join('\n')));
+        continue;
+      }
       sections.push([topic.name, ...lines].join('\n\n'));
     }
+    if (overdue.length && followupOnly) await send('results-delayed/' + batch + '/' + Math.floor(now.getTime() / (24 * 3600_000)), topics.map(({ id }) => id),
+      'Acta publication needs attention', ['These approved questions have been awaiting complete public results for at least 24 hours. The pipeline will continue retrying.', ...overdue].join('\n\n'));
     if (sections.length === topics.length) {
       await send('results/' + batch, topics.map(({ id }) => id), 'Acta final status for approved questions', sections.join('\n\n'));
     }

@@ -32,7 +32,12 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const transport = async (url, init) => {
     if (init.method !== 'POST') {
       if (!visible) return new Response('', { status: 404 });
-      return Response.json(await getCurrentVerdict(new URL(url).pathname.split('/')[3]));
+      const [, , endpoint, id] = new URL(url).pathname.split('/');
+      if (endpoint === 'debate') {
+        const verdict = await prisma.verdict.findFirstOrThrow({ where: { questionId: id }, orderBy: { month: 'desc' } });
+        return Response.json({ overviewBullets: verdict.overviewBullets, featuredPerspective: null });
+      }
+      return Response.json(await getCurrentVerdict(id));
     }
     const key = init.headers['Idempotency-Key'];
     assert.ok(key);
@@ -70,6 +75,10 @@ test('one digest, approval with empty feeds, verified results and safe retries',
       checks: checks.map((name) => ({ name, passed: true, confidence: 0.9 })) }),
     generateQuestionContextBlurb: async () => ({ blurb: 'Fixture context' }),
     generateOverviewBullets: async () => ({ bullets: ['Fixture verdict evidence'] }),
+    generateFeaturedPerspective: async ({ articles: [article] }) => ({ quote: {
+      articleId: article.id, text: 'This fixture climate policy article has enough static text',
+    } }),
+    extractQuotes: async () => ({ quotes: [{ text: 'This fixture climate policy article has enough static text' }] }),
     batchClassifyStances: async ({ items }) => {
       paid += items.length;
       return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
@@ -134,6 +143,36 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
+  const manual = await prisma.question.create({ data: {
+    topicId: draft.topicId, questionText: 'Manual editorial seed', source: 'seeded',
+    isActive: true, validationStatus: 'validated',
+  } });
+  const untracked = await prisma.question.create({ data: {
+    topicId: draft.topicId, questionText: 'Untracked automated question',
+    source: 'auto_discovered', isActive: true, validationStatus: 'validated',
+    createdAt: new Date('2026-12-28T14:00:00Z'),
+  } });
+  const staleRun = await createPipelineRun({ trigger: 'scheduled' }, prisma);
+  const staleMonth = new Date('2026-11-01T00:00:00Z');
+  await prisma.pipelineStageRun.create({ data: {
+    pipelineRunId: staleRun.id, stage: 'stance_classification',
+    cursor: { affectedQuestionIds: [draft.id, untracked.id], reportingMonth: staleMonth.toISOString() },
+  } });
+  const staleAdapters = createProductionStageAdapters({ db: prisma, env, llmProvider: {} });
+  const staleContext = { runId: staleRun.id, heartbeat: async () => {} };
+  assert.equal((await staleAdapters.verdict_recalculation.run(staleContext)).metrics.recalculated, 0);
+  const manualEligible = await prisma.question.findUniqueOrThrow({ where: { id: manual.id } });
+  assert.equal(manualEligible.isActive && manualEligible.source === 'seeded', true);
+  assert.equal(await prisma.verdict.count({ where: { questionId: draft.id } }), 0);
+  const staleVerdict = await prisma.verdict.create({ data: {
+    questionId: draft.id, month: staleMonth, verdictLabel: 'Unclear', confidence: 0, supportShare: 0.5, variance: 1,
+  } });
+  assert.equal((await staleAdapters.content_generation.run(staleContext)).metrics.processed, 0);
+  assert.equal((await prisma.verdict.findUniqueOrThrow({ where: { id: staleVerdict.id } })).overviewBullets, null);
+  await prisma.verdict.delete({ where: { id: staleVerdict.id } });
+  await prisma.pipelineRun.delete({ where: { id: staleRun.id } });
+  await prisma.question.delete({ where: { id: untracked.id } });
+  await prisma.question.delete({ where: { id: manual.id } });
   const sendFollowup = () => deliverEditorialMail(prisma, env, fixtureTime('2026-12-22T11:00Z'), transport, undefined, true, [], true);
   await Promise.all([sendFollowup(), sendFollowup()]);
   const review = await prisma.editorialMail.findFirstOrThrow({ where: {
@@ -150,11 +189,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     }), /questions_editorial_marker_type_check/);
   }
   const activate = () => prisma.question.updateMany({
-    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated' },
+    where: { id: draft.id, updatedAt: draft.updatedAt, isActive: false, validationStatus: 'validated',
+      validationResults: { path: ['editorialApproved'], equals: false } },
     data: { isActive: true, validationResults: { editorialApproved: true } },
   });
   const concurrent = await Promise.all(Array.from({ length: 8 }, activate));
   assert.equal(concurrent.filter(({ count }) => count === 1).length, 1);
+  assert.equal(concurrent.reduce((total, { count }) => total + count, 0), 1);
   const activated = await prisma.question.findUniqueOrThrow({ where: { id: draft.id } });
   assert.equal(activated.isActive, true);
   assert.equal(activated.validationResults.editorialApproved, true);
@@ -193,6 +234,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
+  assert.match((await prisma.verdict.findFirstOrThrow()).featuredPerspective.articleUrl, /fixture|127\.0\.0\.1/);
+  assert.ok(await prisma.evidenceBullet.count({ where: { type: 'Why', articleId: { not: null } } }));
   const receiptRun = await prisma.pipelineRun.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
   const pending = await prisma.topic.findUniqueOrThrow({ where: { name: names[2] } });
   const receipt = await buildEditorialReceipt(prisma, receiptRun.id, env.ACTA_PUBLIC_URL, env.ACTA_ADMIN_URL, [pending]);
@@ -207,6 +250,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);
   visible = true;
+  // Optional debate sections may be empty on the public response.
   await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: fixtureTime('2026-12-30T12:00Z') });
@@ -287,5 +331,8 @@ test('question edits reject client-supplied approval records and invalid flags',
   assert.match(editorialUpdateError({ editorialApproved: true }), /managed by the server/);
   assert.match(editorialUpdateError({ approveEditorialQuestion: 'true' }), /must be a boolean/);
   assert.match(editorialUpdateError({ isActive: 1 }), /must be a boolean/);
-  assert.equal(editorialUpdateError({ isActive: true, approveEditorialQuestion: true }), null);
+  assert.match(editorialUpdateError({ isActive: false, approveEditorialQuestion: true, validationStatus: 'validated' }), /must activate/);
+  assert.match(editorialUpdateError({ isActive: true, approveEditorialQuestion: true, validationStatus: 'pending' }), /validated question/);
+  assert.match(editorialUpdateError({ isActive: true, validationStatus: 'pending' }), /must be validated/);
+  assert.equal(editorialUpdateError({ isActive: true, validationStatus: 'validated', approveEditorialQuestion: true }), null);
 });

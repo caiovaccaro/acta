@@ -64,7 +64,7 @@ export async function PUT(
     } = body;
 
     return await prisma.$transaction(async (tx) => {
-      const current = await tx.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, topic: { select: { moderationStatus: true } } } });
+      const current = await tx.question.findUniqueOrThrow({ where: { id: params.id }, select: { validationResults: true, validationStatus: true, updatedAt: true, topicId: true, isActive: true, source: true, topic: { select: { moderationStatus: true } } } });
       const review = current.validationResults;
       const editorialApproval = review && typeof review === 'object' && !Array.isArray(review)
         && 'editorialApproved' in review;
@@ -73,6 +73,17 @@ export async function PUT(
       }
       // Validate explicit confirmation and the exact version the editor saw
       // before the same transaction changes approval and activation.
+      if (!editorialApproval && (body.approveEditorialQuestion === true ||
+        (isActive === true && !current.isActive && current.source === 'auto_discovered'))) {
+        return NextResponse.json({ error: 'This question has no editorial draft to approve.' }, { status: 409 });
+      }
+      if (isActive === true && validationStatus !== 'validated') {
+        return NextResponse.json({ error: 'An active question must be validated.' }, { status: 409 });
+      }
+      if (body.approveEditorialQuestion === true
+        && (!editorialApproval || isActive !== true || validationStatus !== 'validated')) {
+        return NextResponse.json({ error: 'Approval requires a validated editorial draft and activation.' }, { status: 409 });
+      }
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
@@ -84,6 +95,9 @@ export async function PUT(
           updatedAt: new Date(body.expectedUpdatedAt),
           topicId: current.topicId,
           validationStatus: current.validationStatus,
+          isActive: current.isActive,
+          source: current.source,
+          validationResults: current.validationResults as never,
         },
         data: {
           questionText,
