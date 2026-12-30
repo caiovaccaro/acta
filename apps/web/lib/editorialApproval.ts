@@ -28,6 +28,8 @@ export function editorialUpdateError(body: unknown): string | null {
   if ('approveEditorialQuestion' in body && typeof body.approveEditorialQuestion !== 'boolean') {
     return 'Approval confirmation must be a boolean.';
   }
+  if ('approveEditorialQuestion' in body && body.approveEditorialQuestion === true
+    && (!('isActive' in body) || body.isActive !== true)) return 'Approval must activate the reviewed question.';
   if ('isActive' in body && typeof body.isActive !== 'boolean') return 'Active status must be a boolean.';
   return null;
 }

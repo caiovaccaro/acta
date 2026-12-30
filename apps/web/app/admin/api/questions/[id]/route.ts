@@ -73,6 +73,9 @@ export async function PUT(
       }
       // Validate explicit confirmation and the exact version the editor saw
       // before the same transaction changes approval and activation.
+      if (body.approveEditorialQuestion === true && !editorialApproval) {
+        return NextResponse.json({ error: 'This question has no editorial draft to approve.' }, { status: 409 });
+      }
       if (editorialApproval) {
         const conflict = editorialDraftConflict(current, body);
         if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });

@@ -144,6 +144,23 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
+  const staleRun = await createPipelineRun({ trigger: 'scheduled' }, prisma);
+  const staleMonth = new Date('2026-11-01T00:00:00Z');
+  await prisma.pipelineStageRun.create({ data: {
+    pipelineRunId: staleRun.id, stage: 'stance_classification',
+    cursor: { affectedQuestionIds: [draft.id], reportingMonth: staleMonth.toISOString() },
+  } });
+  const staleAdapters = createProductionStageAdapters({ db: prisma, env, llmProvider: {} });
+  const staleContext = { runId: staleRun.id, heartbeat: async () => {} };
+  assert.equal((await staleAdapters.verdict_recalculation.run(staleContext)).metrics.recalculated, 0);
+  assert.equal(await prisma.verdict.count({ where: { questionId: draft.id } }), 0);
+  const staleVerdict = await prisma.verdict.create({ data: {
+    questionId: draft.id, month: staleMonth, verdictLabel: 'Unclear', confidence: 0, supportShare: 0.5, variance: 1,
+  } });
+  assert.equal((await staleAdapters.content_generation.run(staleContext)).metrics.processed, 0);
+  assert.equal((await prisma.verdict.findUniqueOrThrow({ where: { id: staleVerdict.id } })).overviewBullets, null);
+  await prisma.verdict.delete({ where: { id: staleVerdict.id } });
+  await prisma.pipelineRun.delete({ where: { id: staleRun.id } });
   const sendFollowup = () => deliverEditorialMail(prisma, env, fixtureTime('2026-12-22T11:00Z'), transport, undefined, true, [], true);
   await Promise.all([sendFollowup(), sendFollowup()]);
   const review = await prisma.editorialMail.findFirstOrThrow({ where: {
@@ -303,5 +320,6 @@ test('question edits reject client-supplied approval records and invalid flags',
   assert.match(editorialUpdateError({ editorialApproved: true }), /managed by the server/);
   assert.match(editorialUpdateError({ approveEditorialQuestion: 'true' }), /must be a boolean/);
   assert.match(editorialUpdateError({ isActive: 1 }), /must be a boolean/);
+  assert.match(editorialUpdateError({ isActive: false, approveEditorialQuestion: true }), /must activate/);
   assert.equal(editorialUpdateError({ isActive: true, approveEditorialQuestion: true }), null);
 });

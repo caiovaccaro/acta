@@ -131,7 +131,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       for (const question of questions) {
         const verdict = question.verdicts[0];
         if (!verdict || !question.contextBlurb?.trim() || !Array.isArray(verdict.overviewBullets)
-          || !verdict.overviewBullets.length || !verdict.featuredPerspective) continue;
+          || !verdict.overviewBullets.length) continue;
         const evidence = await db.articleStance.findMany({
           where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
             article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },
@@ -150,7 +150,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         });
         if (!debateResponse.ok) continue;
         const debate = await debateResponse.json();
-        if (!debate.overviewBullets?.length || !debate.featuredPerspective?.articleUrl) continue;
+        if (!debate.overviewBullets?.length || (verdict.featuredPerspective && !debate.featuredPerspective?.articleUrl)) continue;
         lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
           `${card.articleCount} articles from ${card.outletCount} outlets`,
           new URL('/questions/' + question.id, base).href,

@@ -95,9 +95,9 @@ export default function QuestionDetail() {
   })) || [];
   const uniqueOutlets = Array.from(new Map(outlets.map(o => [o.name, o])).values());
   const quotesFor = debateCard?.quotesFor ? uniqueByOutlet(debateCard.quotesFor) : [];
-  const pointsForDebate = uniqueByOutlet(
-    debateCard?.pointsForDebate?.length ? debateCard.pointsForDebate : debateCard?.quotesAgainst ?? [],
-  );
+  const debatePoints = uniqueByOutlet(debateCard?.pointsForDebate ?? []);
+  const dissentQuotes = uniqueByOutlet(debateCard?.quotesAgainst ?? []);
+  const pointsForDebate = debatePoints.length ? debatePoints : dissentQuotes;
 
   return (
     <main className="flex w-full flex-1 justify-center py-10 md:py-16 bg-background-lighter">
@@ -143,7 +143,7 @@ export default function QuestionDetail() {
                 </p>
               ) : (
                 <p className="text-lg text-text-muted" role="status">
-                  {verdictPending ? 'Loading verdict…' : 'Verdict unavailable.'}
+                  {verdictPending ? 'Loading verdict…' : verdict ? 'Weighted support unavailable.' : 'Verdict unavailable.'}
                 </p>
               )}
               {formatLastUpdated(verdict?.calculatedAt) && (
@@ -257,7 +257,7 @@ export default function QuestionDetail() {
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-verdict-split/20 text-verdict-split">
                   <HelpCircle className="size-5" strokeWidth={2.5} />
                 </div>
-                <h3 className="text-lg font-bold text-text-main">Some points for debate</h3>
+                <h3 className="text-lg font-bold text-text-main">{debatePoints.length ? 'Some points for debate' : 'Dissenting quotes'}</h3>
               </div>
               <div className="space-y-6">
                 {pointsForDebate
