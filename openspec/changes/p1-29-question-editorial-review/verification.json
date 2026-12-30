@@ -66,7 +66,8 @@
     "modules/db/src/pipeline/runSlice.ts",
     "modules/db/src/repositories/pipelineRunRepository.ts",
     "scripts/pipeline/validate-production-workflow.mjs",
-    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs"
+    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs",
+    "apps/web/app/questions/[id]/page.tsx"
   ],
   "trackedPaths": [
     "apps/crawler/src/jobs/pipelineCrawl.js",
@@ -123,7 +124,8 @@
     "modules/db/src/pipeline/runSlice.ts",
     "modules/db/src/repositories/pipelineRunRepository.ts",
     "scripts/pipeline/validate-production-workflow.mjs",
-    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs"
+    "scripts/pipeline/__tests__/production-workflow.unit.test.mjs",
+    "apps/web/app/questions/[id]/page.tsx"
   ],
   "issue": "CAI-273",
   "reportPath": "governance-reports/CAI-273.json"

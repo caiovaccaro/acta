@@ -29,10 +29,16 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const mail = new Map();
   let timeout = true;
   let visible = false;
+  let featuredVisible = false;
   const transport = async (url, init) => {
     if (init.method !== 'POST') {
       if (!visible) return new Response('', { status: 404 });
-      return Response.json(await getCurrentVerdict(new URL(url).pathname.split('/')[3]));
+      const [, , endpoint, id] = new URL(url).pathname.split('/');
+      if (endpoint === 'debate') {
+        const verdict = await prisma.verdict.findFirstOrThrow({ where: { questionId: id }, orderBy: { month: 'desc' } });
+        return Response.json({ overviewBullets: verdict.overviewBullets, featuredPerspective: featuredVisible ? verdict.featuredPerspective : null });
+      }
+      return Response.json(await getCurrentVerdict(id));
     }
     const key = init.headers['Idempotency-Key'];
     assert.ok(key);
@@ -70,6 +76,9 @@ test('one digest, approval with empty feeds, verified results and safe retries',
       checks: checks.map((name) => ({ name, passed: true, confidence: 0.9 })) }),
     generateQuestionContextBlurb: async () => ({ blurb: 'Fixture context' }),
     generateOverviewBullets: async () => ({ bullets: ['Fixture verdict evidence'] }),
+    generateFeaturedPerspective: async ({ articles: [article] }) => ({ quote: {
+      articleId: article.id, text: 'This fixture climate policy article has enough static text',
+    } }),
     batchClassifyStances: async ({ items }) => {
       paid += items.length;
       return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
@@ -193,6 +202,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const recovered = await run();
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
+  assert.match((await prisma.verdict.findFirstOrThrow()).featuredPerspective.articleUrl, /fixture|127\.0\.0\.1/);
   const receiptRun = await prisma.pipelineRun.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
   const pending = await prisma.topic.findUniqueOrThrow({ where: { name: names[2] } });
   const receipt = await buildEditorialReceipt(prisma, receiptRun.id, env.ACTA_PUBLIC_URL, env.ACTA_ADMIN_URL, [pending]);
@@ -207,6 +217,9 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);
   visible = true;
+  await send('2026-12-22T12:02Z');
+  assert.equal(mail.size, 2);
+  featuredVisible = true;
   await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: fixtureTime('2026-12-30T12:00Z') });

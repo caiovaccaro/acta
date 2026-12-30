@@ -546,11 +546,25 @@ export function createProductionStageAdapters(
       where: { pipelineRunId: context.runId, stage: 'stance_classification' },
     });
     const cursor = stage?.cursor as { affectedQuestionIds?: string[]; reportingMonth?: string; selectedIds?: string[] } | null;
-    const verdicts = cursor?.reportingMonth ? await options.db.verdict.findMany({
-      where: { questionId: { in: cursor.affectedQuestionIds ?? [] }, month: new Date(cursor.reportingMonth),
-        question: { isActive: true, topic: { moderationStatus: 'approved' } } },
+    const activeBatchTopics = (await pendingBatches(options.db)).map(({ id }) => id);
+    const batchQuestions = await options.db.question.findMany({
+      where: { topicId: { in: activeBatchTopics }, isActive: true, validationStatus: 'validated' },
+      select: { verdicts: { select: { id: true, featuredPerspective: true }, orderBy: { month: 'desc' }, take: 1 } },
+    });
+    const incompleteIds = batchQuestions.flatMap(({ verdicts }) =>
+      verdicts.filter(({ featuredPerspective }) => !featuredPerspective).map(({ id }) => id));
+    const verdicts = await options.db.verdict.findMany({
+      where: {
+        OR: [
+          { id: { in: incompleteIds } },
+          ...(cursor?.reportingMonth ? [{
+            questionId: { in: cursor.affectedQuestionIds ?? [] }, month: new Date(cursor.reportingMonth),
+          }] : []),
+        ],
+        question: { isActive: true, topic: { moderationStatus: 'approved' } },
+      },
       include: { question: { include: { topic: true } } },
-    }) : [];
+    });
     const deferredIds: string[] = [];
     const exhaustedIds: string[] = [];
     const previousDeferrals = await options.db.pipelineStageRun.findMany({
@@ -584,15 +598,38 @@ export function createProductionStageAdapters(
         if (!blurb.trim()) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
         await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
       }
-      const { bullets } = await provider.generateOverviewBullets({
-        question, verdict: { label: verdict.verdictLabel, confidence: verdict.confidence },
-        stances: evidence.map(({ article, articleAnalysisAttempt }) => ({
-          articleTitle: article.title, outletName: article.outlet.name,
-          stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
-        })),
-      });
-      if (!bullets.some((bullet) => bullet.trim())) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
-      await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
+      if (!incompleteIds.includes(verdict.id) || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) {
+        const { bullets } = await provider.generateOverviewBullets({
+          question, verdict: { label: verdict.verdictLabel, confidence: verdict.confidence },
+          stances: evidence.map(({ article, articleAnalysisAttempt }) => ({
+            articleTitle: article.title, outletName: article.outlet.name,
+            stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
+          })),
+        });
+        if (!bullets.some((bullet) => bullet.trim())) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
+        await options.db.verdict.update({ where: { id: verdict.id }, data: { overviewBullets: bullets } });
+      }
+      if (activeBatchTopics.includes(verdict.question.topicId) && !verdict.featuredPerspective) {
+        const { quote } = await provider.generateFeaturedPerspective({
+          question, verdict: { label: verdict.verdictLabel },
+          articles: evidence.slice(0, 5).map(({ article, articleAnalysisAttempt }) => ({
+            id: article.id, title: article.title, textContent: article.textContent, outletName: article.outlet.name,
+            stance: articleAnalysisAttempt.stance, reasoning: articleAnalysisAttempt.reasoning ?? '',
+            confidence: articleAnalysisAttempt.confidence,
+          })),
+        });
+        const article = evidence.slice(0, 5).find(({ article }) => article.id === quote.articleId)?.article;
+        const excerpt = quote.text.trim().replace(/\s+/g, ' ');
+        if (!article || excerpt.length < 20 || !article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
+          deferredIds.push(verdict.id);
+          await context.heartbeat();
+          continue;
+        }
+        await options.db.verdict.update({ where: { id: verdict.id }, data: { featuredPerspective: {
+          text: excerpt, articleId: article.id, articleTitle: article.title,
+          outletName: article.outlet.name, articleUrl: article.url,
+        } } });
+      }
       await context.heartbeat();
     }
     if (!deferredIds.length && !exhaustedIds.length && cursor?.selectedIds?.length) await options.db.topicArticle.updateMany({

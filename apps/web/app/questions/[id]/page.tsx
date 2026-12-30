@@ -19,7 +19,7 @@ export default function QuestionDetail() {
   const questionId = params?.id as string;
   
   const { data: question, isLoading: questionLoading } = useQuestion(questionId);
-  const { data: verdict } = useVerdict(questionId || '', undefined);
+  const { data: verdict, isPending: verdictPending } = useVerdict(questionId || '', undefined);
   const { data: debateCard } = useDebateCard(questionId || '', undefined);
   const { data: consensus } = useConsensusThermometer(questionId || '', undefined);
   const { data: countryStances } = useCountryStances(questionId || '', undefined);
@@ -85,8 +85,8 @@ export default function QuestionDetail() {
   }
 
   const verdictLabel = verdict?.verdictLabel;
-  const consensusPercentage =
-    typeof verdict?.confidence === 'number' ? Math.round(verdict.confidence) : 0;
+  const consensusPercentage = verdict?.confidence === undefined ? null
+    : verdict.confidence > 0 && verdict.confidence < 1 ? '<1' : Math.round(verdict.confidence);
 
   // Get unique outlets
   const outlets = consensus?.outletStances?.map(os => ({
@@ -136,9 +136,15 @@ export default function QuestionDetail() {
             )}
 
             <div className="flex flex-col gap-5">
-              <p className="text-lg text-text-muted leading-relaxed">
-                <span className="font-bold text-text-main">{consensusPercentage}% consensus</span> based on the perspective of <span className="font-bold text-text-main">{verdict?.articleCount || 0}</span> journalists from <span className="font-bold text-text-main">{verdict?.outletCount || 0}</span> publications.
-              </p>
+              {verdict && consensusPercentage !== null ? (
+                <p className="text-lg text-text-muted leading-relaxed">
+                  <span className="font-bold text-text-main">{consensusPercentage}% consensus</span> based on the perspective of <span className="font-bold text-text-main">{verdict.articleCount}</span> journalists from <span className="font-bold text-text-main">{verdict.outletCount}</span> publications.
+                </p>
+              ) : (
+                <p className="text-lg text-text-muted" role="status">
+                  {verdictPending ? 'Loading verdict…' : 'Verdict unavailable.'}
+                </p>
+              )}
               {formatLastUpdated(verdict?.calculatedAt) && (
                 <p className="text-sm text-text-muted">
                   Last updated{' '}

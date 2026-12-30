@@ -130,7 +130,8 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
       const lines: string[] = [];
       for (const question of questions) {
         const verdict = question.verdicts[0];
-        if (!verdict || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) continue;
+        if (!verdict || !question.contextBlurb?.trim() || !Array.isArray(verdict.overviewBullets)
+          || !verdict.overviewBullets.length || !verdict.featuredPerspective) continue;
         const evidence = await db.articleStance.findMany({
           where: { questionId: question.id, articleAnalysisAttempt: { month: verdict.month },
             article: { topicArticles: { some: { topicId: topic.id } }, textContent: { not: '' } } },
@@ -144,6 +145,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         const card = await response.json();
         if (card.id !== verdict.id || card.questionId !== question.id || card.month !== verdict.month.toISOString()
           || card.verdictLabel !== verdict.verdictLabel || card.articleCount !== evidence.length || card.outletCount !== new Set(evidence.map(({ article }) => article.outletId)).size) continue;
+        const debateResponse = await fetchImpl(new URL('/api/debate/' + question.id, base), {
+          signal: AbortSignal.timeout(8000), redirect: 'error',
+        });
+        if (!debateResponse.ok) continue;
+        const debate = await debateResponse.json();
+        if (!debate.overviewBullets?.length || !debate.featuredPerspective?.articleUrl) continue;
         lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
           `${card.articleCount} articles from ${card.outletCount} outlets`,
           new URL('/questions/' + question.id, base).href,
