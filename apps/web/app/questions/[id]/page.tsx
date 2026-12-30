@@ -85,8 +85,8 @@ export default function QuestionDetail() {
   }
 
   const verdictLabel = verdict?.verdictLabel;
-  const consensusPercentage = verdict?.confidence === undefined ? null
-    : verdict.confidence > 0 && verdict.confidence < 1 ? '<1' : Math.round(verdict.confidence);
+  const supportPercentage = Number.isFinite(verdict?.supportShare) && verdict
+    ? Math.round(verdict.supportShare * 100) : null;
 
   // Get unique outlets
   const outlets = consensus?.outletStances?.map(os => ({
@@ -137,9 +137,9 @@ export default function QuestionDetail() {
             )}
 
             <div className="flex flex-col gap-5">
-              {verdict && consensusPercentage !== null ? (
+              {verdict && supportPercentage !== null ? (
                 <p className="text-lg text-text-muted leading-relaxed">
-                  <span className="font-bold text-text-main">{consensusPercentage}% consensus</span> based on the perspective of <span className="font-bold text-text-main">{verdict.articleCount}</span> journalists from <span className="font-bold text-text-main">{verdict.outletCount}</span> publications.
+                  <span className="font-bold text-text-main">{supportPercentage}% weighted support</span> across <span className="font-bold text-text-main">{verdict.articleCount}</span> articles from <span className="font-bold text-text-main">{verdict.outletCount}</span> publications.
                 </p>
               ) : (
                 <p className="text-lg text-text-muted" role="status">
