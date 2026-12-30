@@ -10,13 +10,30 @@ const checks = [
   'anchoring in current news', 'explicit objective', 'clear binary nature', 'answerable with evidence',
 ];
 
-export async function pendingBatches(db: PrismaClient) {
+async function currentWeekEditorialTopics(db: PrismaClient, now = new Date()) {
+  const week = weekKey(now);
+  const weekStart = new Date(week.slice('weekly/'.length));
+  const digests = await db.editorialMail.findMany({
+    where: { key: { in: [week, week + '/complete'] }, acceptedAt: { not: null } },
+    select: { topicIds: true },
+  });
+  return {
+    weekStart,
+    topicIds: [...new Set(digests.flatMap(({ topicIds }) => topicIds))],
+  };
+}
+
+export async function pendingBatches(db: PrismaClient, now = new Date()) {
+  const { weekStart, topicIds } = await currentWeekEditorialTopics(db, now);
+  if (!topicIds.length) return [];
   const accepted = await db.editorialMail.findMany({
     where: { acceptedAt: { not: null }, key: { startsWith: 'results/' } }, select: { key: true },
   });
   return db.topic.findMany({
     where: {
+      id: { in: topicIds },
       moderationStatus: 'approved',
+      createdAt: { gte: weekStart, lte: now },
       editorialBatchId: { not: null, notIn: accepted.map(({ key }) => key.slice('results/'.length)) },
     },
     select: { id: true, editorialBatchId: true, name: true },
@@ -25,13 +42,9 @@ export async function pendingBatches(db: PrismaClient) {
 }
 
 export async function currentApprovedTopicIds(db: PrismaClient, now = new Date()) {
-  const week = weekKey(now);
-  const weekStart = new Date(week.slice('weekly/'.length));
-  const digests = await db.editorialMail.findMany({
-    where: { key: { in: [week, week + '/complete'] }, acceptedAt: { not: null } }, select: { topicIds: true },
-  });
+  const { weekStart, topicIds } = await currentWeekEditorialTopics(db, now);
   const topics = await db.topic.findMany({
-    where: { id: { in: digests.flatMap(({ topicIds }) => topicIds) }, moderationStatus: 'approved',
+    where: { id: { in: topicIds }, moderationStatus: 'approved',
       editorialBatchId: null, createdAt: { gte: weekStart, lte: now } },
     select: { id: true },
   });
@@ -40,7 +53,7 @@ export async function currentApprovedTopicIds(db: PrismaClient, now = new Date()
 
 export async function hasEditorialFollowupWork(db: PrismaClient, now = new Date()) {
   if ((await currentApprovedTopicIds(db, now)).length) return true;
-  const batches = await pendingBatches(db);
+  const batches = await pendingBatches(db, now);
   if (!batches.length) return false;
   const ids = batches.map(({ id }) => id);
   const weekStart = new Date(weekKey(now).slice('weekly/'.length));

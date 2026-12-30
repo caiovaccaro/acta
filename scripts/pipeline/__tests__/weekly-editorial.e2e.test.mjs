@@ -10,6 +10,7 @@ import { runPipelineSlice } from '../../../modules/db/src/pipeline/runSlice.ts';
 import { getCurrentVerdict } from '../../../apps/api/src/services/verdictsService.ts';
 import { createProductionStageAdapters } from '../productionAdapters.ts';
 import { deliverEditorialMail, weekKey } from '../editorialMail.ts';
+import { hasEditorialFollowupWork, pendingBatches } from '../editorialCycle.ts';
 import { startFixtureServer } from './fixtureServer.mjs';
 
 test('one digest, approval with empty feeds, verified results and safe retries', {
@@ -142,6 +143,8 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const draft = await prisma.question.findFirstOrThrow();
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
+  assert.ok((await pendingBatches(prisma, fixtureTime('2026-12-21T10:00Z')))
+    .some(({ id }) => id === draft.topicId));
   assert.equal(await prisma.verdict.count(), 0);
   const manual = await prisma.question.create({ data: {
     topicId: draft.topicId, questionText: 'Manual editorial seed', source: 'seeded',
@@ -286,10 +289,11 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   } });
   const historicalTopic = await prisma.topic.create({ data: {
     name: 'Previously approved historical topic', moderationStatus: 'approved',
+    editorialBatchId: 'historical-batch',
     createdAt: new Date('2025-01-01T00:00Z'),
   } });
   const scoped = await run();
-  assert.equal((await prisma.topic.findUniqueOrThrow({ where: { id: historicalTopic.id } })).editorialBatchId, null);
+  assert.equal((await prisma.topic.findUniqueOrThrow({ where: { id: historicalTopic.id } })).editorialBatchId, 'historical-batch');
   assert.equal(scoped.question_validation.processed, 0);
   assert.equal(scoped.question_validation.backlogRemaining, false);
   assert.equal((await prisma.question.findUniqueOrThrow({ where: { id: legacyDraft.id } })).validationStatus, 'pending');
@@ -298,6 +302,9 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const sendCompletion = () => deliverEditorialMail(prisma, env, now, transport, undefined, true, exclusions);
   await Promise.all([sendCompletion(), sendCompletion()]);
   const completed = JSON.parse(mail.get(weekKey(now) + '/complete'));
+  assert.ok(!completed.text.includes(historicalTopic.name));
+  assert.deepEqual(await pendingBatches(prisma, now), []);
+  assert.equal(await hasEditorialFollowupWork(prisma, now), false);
   assert.match(completed.text, /Sources excluded after retries/);
   assert.match(completed.text, /Fixture News · World RSS unavailable/);
   assert.match(completed.html, /Fixture News · 2 article crawls failed after retries/);

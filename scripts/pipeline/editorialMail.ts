@@ -38,7 +38,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
     await db.editorialMail.update({ where: { key }, data: { acceptedAt: now, providerMessageId: result.providerMessageId } });
   };
 
-  const batches = await pendingBatches(db);
+  const batches = await pendingBatches(db, now);
   const week = weekKey(now);
   // A verified release can replace the earlier progress-only email once.
   const digestKey = completionVerified ? week + '/complete' : week;
@@ -91,6 +91,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
   const review = completionVerified || followupOnly ? [] : await db.question.findMany({
     where: { source: 'auto_discovered', isActive: false, validationStatus: 'validated',
       validationResults: { path: ['editorialApproved'], equals: false },
+      topicId: { in: batches.map(({ id }) => id) },
       topic: { moderationStatus: 'approved' } },
     select: { id: true, questionText: true, topic: { select: { name: true } } },
     orderBy: { id: 'asc' },
