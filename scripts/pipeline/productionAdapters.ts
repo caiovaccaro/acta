@@ -549,14 +549,13 @@ export function createProductionStageAdapters(
     const activeBatchTopics = (await pendingBatches(options.db)).map(({ id }) => id);
     const batchQuestions = await options.db.question.findMany({
       where: { topicId: { in: activeBatchTopics }, isActive: true, validationStatus: 'validated' },
-      select: { verdicts: { select: { id: true, featuredPerspective: true }, orderBy: { month: 'desc' }, take: 1 } },
+      select: { verdicts: { select: { id: true }, orderBy: { month: 'desc' }, take: 1 } },
     });
-    const incompleteIds = batchQuestions.flatMap(({ verdicts }) =>
-      verdicts.filter(({ featuredPerspective }) => !featuredPerspective).map(({ id }) => id));
+    const batchVerdictIds = batchQuestions.flatMap(({ verdicts }) => verdicts.map(({ id }) => id));
     const verdicts = await options.db.verdict.findMany({
       where: {
         OR: [
-          { id: { in: incompleteIds } },
+          { id: { in: batchVerdictIds } },
           ...(cursor?.reportingMonth ? [{
             questionId: { in: cursor.affectedQuestionIds ?? [] }, month: new Date(cursor.reportingMonth),
           }] : []),
@@ -598,7 +597,7 @@ export function createProductionStageAdapters(
         if (!blurb.trim()) { deferredIds.push(verdict.id); await context.heartbeat(); continue; }
         await options.db.question.update({ where: { id: question.id }, data: { contextBlurb: blurb } });
       }
-      if (!incompleteIds.includes(verdict.id) || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) {
+      if (!batchVerdictIds.includes(verdict.id) || !Array.isArray(verdict.overviewBullets) || !verdict.overviewBullets.length) {
         const { bullets } = await provider.generateOverviewBullets({
           question, verdict: { label: verdict.verdictLabel, confidence: verdict.confidence },
           stances: evidence.map(({ article, articleAnalysisAttempt }) => ({
@@ -629,6 +628,40 @@ export function createProductionStageAdapters(
           text: excerpt, articleId: article.id, articleTitle: article.title,
           outletName: article.outlet.name, articleUrl: article.url,
         } } });
+      }
+      if (activeBatchTopics.includes(verdict.question.topicId)) {
+        const stored = await options.db.evidenceBullet.findMany({
+          where: { verdictId: verdict.id, articleId: { not: null } }, select: { type: true },
+        });
+        const direction = (label: string) => ['ProbablyYes', 'YesItSeemsSo'].includes(label) ? 1
+          : ['ProbablyNot', 'NoItDoesntSeemSo'].includes(label) ? -1 : 0;
+        const verdictDirection = direction(verdict.verdictLabel);
+        const groups = [
+          { type: 'Why' as const, sources: evidence.filter(({ articleAnalysisAttempt }) =>
+            !verdictDirection || direction(articleAnalysisAttempt.stance) === verdictDirection) },
+          { type: 'Dissent' as const, sources: evidence.filter(({ articleAnalysisAttempt }) =>
+            verdictDirection && direction(articleAnalysisAttempt.stance) === -verdictDirection) },
+        ];
+        for (const { type, sources } of groups) {
+          if (!sources.length || stored.some((row) => row.type === type)) continue;
+          const verified: { articleId: string; text: string }[] = [];
+          const distinctOutlets = new Set<string>();
+          for (const { article, articleAnalysisAttempt } of sources) {
+            if (distinctOutlets.has(article.outletId)) continue;
+            distinctOutlets.add(article.outletId);
+            const { quotes } = await provider.extractQuotes({ article, question,
+              stance: articleAnalysisAttempt.stance, maxQuotes: 1 });
+            const excerpt = quotes[0]?.text.trim().replace(/\s+/g, ' ');
+            if (excerpt && excerpt.length >= 20 && article.textContent.replace(/\s+/g, ' ').includes(excerpt)) {
+              verified.push({ articleId: article.id, text: excerpt });
+            }
+            await context.heartbeat();
+            if (distinctOutlets.size >= 3) break;
+          }
+          if (verified.length) await options.db.evidenceBullet.createMany({
+            data: verified.map((quote, order) => ({ ...quote, verdictId: verdict.id, type, order })),
+          });
+        }
       }
       await context.heartbeat();
     }

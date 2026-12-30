@@ -79,6 +79,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
     generateFeaturedPerspective: async ({ articles: [article] }) => ({ quote: {
       articleId: article.id, text: 'This fixture climate policy article has enough static text',
     } }),
+    extractQuotes: async () => ({ quotes: [{ text: 'This fixture climate policy article has enough static text' }] }),
     batchClassifyStances: async ({ items }) => {
       paid += items.length;
       return items.map(() => ({ stance: 'ProbablyYes', confidence: 0.92, reasoning: 'fixture' }));
@@ -203,6 +204,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(recovered.verdict_recalculation.recalculated, 1);
   assert.deepEqual((await prisma.verdict.findFirstOrThrow()).overviewBullets, ['Fixture verdict evidence']);
   assert.match((await prisma.verdict.findFirstOrThrow()).featuredPerspective.articleUrl, /fixture|127\.0\.0\.1/);
+  assert.ok(await prisma.evidenceBullet.count({ where: { type: 'Why', articleId: { not: null } } }));
   const receiptRun = await prisma.pipelineRun.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
   const pending = await prisma.topic.findUniqueOrThrow({ where: { name: names[2] } });
   const receipt = await buildEditorialReceipt(prisma, receiptRun.id, env.ACTA_PUBLIC_URL, env.ACTA_ADMIN_URL, [pending]);
@@ -220,6 +222,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await send('2026-12-22T12:02Z');
   assert.equal(mail.size, 2);
   featuredVisible = true;
+  // Optional debate sections may be empty on the public response.
   await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);
   const report = () => loadSoakReport({ db: prisma, weeklyEditorial: true, now: fixtureTime('2026-12-30T12:00Z') });

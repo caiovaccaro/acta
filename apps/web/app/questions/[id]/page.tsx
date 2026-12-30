@@ -95,8 +95,9 @@ export default function QuestionDetail() {
   })) || [];
   const uniqueOutlets = Array.from(new Map(outlets.map(o => [o.name, o])).values());
   const quotesFor = debateCard?.quotesFor ? uniqueByOutlet(debateCard.quotesFor) : [];
-  const quotesAgainst = debateCard?.quotesAgainst ? uniqueByOutlet(debateCard.quotesAgainst) : [];
-  const pointsForDebate = debateCard?.pointsForDebate ? uniqueByOutlet(debateCard.pointsForDebate) : [];
+  const pointsForDebate = uniqueByOutlet(
+    debateCard?.pointsForDebate?.length ? debateCard.pointsForDebate : debateCard?.quotesAgainst ?? [],
+  );
 
   return (
     <main className="flex w-full flex-1 justify-center py-10 md:py-16 bg-background-lighter">
