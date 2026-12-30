@@ -29,14 +29,13 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   const mail = new Map();
   let timeout = true;
   let visible = false;
-  let featuredVisible = false;
   const transport = async (url, init) => {
     if (init.method !== 'POST') {
       if (!visible) return new Response('', { status: 404 });
       const [, , endpoint, id] = new URL(url).pathname.split('/');
       if (endpoint === 'debate') {
         const verdict = await prisma.verdict.findFirstOrThrow({ where: { questionId: id }, orderBy: { month: 'desc' } });
-        return Response.json({ overviewBullets: verdict.overviewBullets, featuredPerspective: featuredVisible ? verdict.featuredPerspective : null });
+        return Response.json({ overviewBullets: verdict.overviewBullets, featuredPerspective: null });
       }
       return Response.json(await getCurrentVerdict(id));
     }
@@ -144,11 +143,16 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal(draft.validationStatus, 'validated');
   assert.equal(draft.isActive, false);
   assert.equal(await prisma.verdict.count(), 0);
+  const untracked = await prisma.question.create({ data: {
+    topicId: draft.topicId, questionText: 'Untracked automated question',
+    source: 'auto_discovered', isActive: true, validationStatus: 'validated',
+    createdAt: new Date('2026-12-28T14:00:00Z'),
+  } });
   const staleRun = await createPipelineRun({ trigger: 'scheduled' }, prisma);
   const staleMonth = new Date('2026-11-01T00:00:00Z');
   await prisma.pipelineStageRun.create({ data: {
     pipelineRunId: staleRun.id, stage: 'stance_classification',
-    cursor: { affectedQuestionIds: [draft.id], reportingMonth: staleMonth.toISOString() },
+    cursor: { affectedQuestionIds: [draft.id, untracked.id], reportingMonth: staleMonth.toISOString() },
   } });
   const staleAdapters = createProductionStageAdapters({ db: prisma, env, llmProvider: {} });
   const staleContext = { runId: staleRun.id, heartbeat: async () => {} };
@@ -161,6 +165,7 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   assert.equal((await prisma.verdict.findUniqueOrThrow({ where: { id: staleVerdict.id } })).overviewBullets, null);
   await prisma.verdict.delete({ where: { id: staleVerdict.id } });
   await prisma.pipelineRun.delete({ where: { id: staleRun.id } });
+  await prisma.question.delete({ where: { id: untracked.id } });
   const sendFollowup = () => deliverEditorialMail(prisma, env, fixtureTime('2026-12-22T11:00Z'), transport, undefined, true, [], true);
   await Promise.all([sendFollowup(), sendFollowup()]);
   const review = await prisma.editorialMail.findFirstOrThrow({ where: {
@@ -236,9 +241,6 @@ test('one digest, approval with empty feeds, verified results and safe retries',
   await send('2026-12-22T12:00Z');
   assert.equal(mail.size, 2);
   visible = true;
-  await send('2026-12-22T12:02Z');
-  assert.equal(mail.size, 2);
-  featuredVisible = true;
   // Optional debate sections may be empty on the public response.
   await Promise.all(Array.from({ length: 8 }, () => send('2026-12-22T12:04Z')));
   assert.equal(mail.size, 3);

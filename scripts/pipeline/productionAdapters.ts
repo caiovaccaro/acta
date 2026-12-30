@@ -360,13 +360,18 @@ export function createProductionStageAdapters(
     },
   };
 
-  // Older active questions predate the editorial marker. A tracked question
-  // must be active, validated and explicitly approved.
-  const isEditoriallyEligible = (question: { isActive: boolean; validationStatus: string; validationResults: unknown }) => {
-    const review = question.validationResults;
+  const editorialApprovalIntroducedAt = new Date('2026-12-28T13:00:00Z');
+  const isEditoriallyEligible = (question: {
+    isActive: boolean; validationStatus: string; validationResults: unknown; source: string; createdAt: Date;
+  }) => {
     if (!question.isActive) return false;
-    if (review == null || typeof review !== 'object' || !('editorialApproved' in review)) return true;
-    return question.validationStatus === 'validated' && review.editorialApproved === true;
+    const review = question.validationResults;
+    const tracked = review !== null && typeof review === 'object' && 'editorialApproved' in review;
+    if (tracked) return question.validationStatus === 'validated'
+      && typeof review.editorialApproved === 'boolean' && review.editorialApproved === true;
+    // Manual seeds are curated by admins. Only pre-migration automated questions
+    // retain their previous active status when no editorial marker exists.
+    return question.source !== 'auto_discovered' || question.createdAt < editorialApprovalIntroducedAt;
   };
 
   adapters.stance_classification = {
@@ -527,7 +532,7 @@ export function createProductionStageAdapters(
         ?? [];
       const questionIds = weekly && candidates.length ? (await options.db.question.findMany({
         where: { id: { in: candidates }, isActive: true, topic: { moderationStatus: 'approved' } },
-        select: { id: true, isActive: true, validationStatus: true, validationResults: true },
+        select: { id: true, isActive: true, validationStatus: true, validationResults: true, source: true, createdAt: true },
       })).filter(isEditoriallyEligible).map(({ id }) => id) : candidates;
       const verdicts = questionIds.length > 0
         ? await calculateAndStoreVerdicts(questionIds, cursor?.reportingMonth ? new Date(cursor.reportingMonth) : undefined)

@@ -128,6 +128,7 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         include: { verdicts: { orderBy: { month: 'desc' }, take: 1 } },
       });
       const lines: string[] = [];
+      const verifiedQuestionIds = new Set<string>();
       for (const question of questions) {
         const verdict = question.verdicts[0];
         if (!verdict || !question.contextBlurb?.trim() || !Array.isArray(verdict.overviewBullets)
@@ -150,7 +151,8 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
         });
         if (!debateResponse.ok) continue;
         const debate = await debateResponse.json();
-        if (!debate.overviewBullets?.length || (verdict.featuredPerspective && !debate.featuredPerspective?.articleUrl)) continue;
+        if (!debate.overviewBullets?.length) continue;
+        verifiedQuestionIds.add(question.id);
         lines.push([question.questionText, verdict.verdictLabel + ' · ' + card.month.slice(0, 7),
           `${card.articleCount} articles from ${card.outletCount} outlets`,
           new URL('/questions/' + question.id, base).href,
@@ -160,7 +162,12 @@ export async function deliverEditorialMail(db: PrismaClient, env: NodeJS.Process
             return article.title + '\n' + link.origin + link.pathname + link.search;
           })].join('\n'));
       }
-      if (!lines.length || lines.length !== questions.length) break;
+      if (!lines.length || lines.length !== questions.length) {
+        console.warn('Final editorial mail awaiting complete public results', {
+          batch, topicId: topic.id, questionIds: questions.filter(({ id }) => !verifiedQuestionIds.has(id)).map(({ id }) => id),
+        });
+        break;
+      }
       sections.push([topic.name, ...lines].join('\n\n'));
     }
     if (sections.length === topics.length) {
